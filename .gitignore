@@ -221,3 +221,44 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ==========================================
+# NexusAI-specific exclusions
+# ==========================================
+
+# Environment variables and credentials
+.env.*
+!.env.example
+
+# Local runtime data
+/data/
+
+# Local model storage
+/models/
+
+# Vector indexes
+*.faiss
+*.index
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+
+# Downloaded model weights
+*.gguf
+*.safetensors
+*.pt
+*.pth
+*.ckpt
+*.onnx
+
+# macOS metadata
+.DS_Store
