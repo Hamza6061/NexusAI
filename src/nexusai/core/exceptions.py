@@ -1,0 +1,83 @@
+"""Application-specific exceptions for NexusAI."""
+
+from typing import ClassVar
+
+
+class NexusAIError(Exception):
+    """Base exception for all NexusAI application errors."""
+
+    code: ClassVar[str] = "nexusai_error"
+
+    public_message: ClassVar[str] = (
+        "An unexpected application error occurred."
+    )
+
+    def __init__(self, diagnostic: str | None = None) -> None:
+        super().__init__(
+            diagnostic if diagnostic is not None
+            else self.public_message
+        )
+
+    def to_public_dict(self) -> dict[str, str]:
+        """Return a client-facing error without internal diagnostics."""
+
+        return {
+            "code": self.code,
+            "message": self.public_message,
+        }
+
+
+class InvalidInputError(NexusAIError):
+    """Raised when application input is invalid."""
+
+    code = "invalid_input"
+    public_message = "The supplied input is invalid."
+
+
+class DocumentNotFoundError(NexusAIError):
+    """Raised when a requested document cannot be found."""
+
+    code = "document_not_found"
+    public_message = "The requested document was not found."
+
+
+class UnsupportedDocumentError(NexusAIError):
+    """Raised when a document format is unsupported."""
+
+    code = "unsupported_document"
+    public_message = "The document format is not supported."
+
+
+class DocumentProcessingError(NexusAIError):
+    """Raised when document processing fails."""
+
+    code = "document_processing_error"
+    public_message = "The document could not be processed."
+
+
+class StorageError(NexusAIError):
+    """Raised when a storage operation fails."""
+
+    code = "storage_error"
+    public_message = "A storage operation failed."
+
+
+class ModelUnavailableError(NexusAIError):
+    """Raised when an AI model or provider is unavailable."""
+
+    code = "model_unavailable"
+    public_message = "The AI model is currently unavailable."
+
+
+class RetrievalError(NexusAIError):
+    """Raised when information retrieval fails."""
+
+    code = "retrieval_error"
+    public_message = "Information could not be retrieved."
+
+
+class ConfigurationError(NexusAIError):
+    """Raised when application configuration is invalid."""
+
+    code = "configuration_error"
+    public_message = "An application configuration error occurred."
