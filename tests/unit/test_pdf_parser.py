@@ -324,3 +324,18 @@ def test_content_privacy(parser):
 
     assert "PRIVATE_DOCUMENT_CONTENT" not in repr(parsed)
     assert "PRIVATE_DOCUMENT_CONTENT" not in repr(parsed.pages[0])
+
+
+def test_real_pdf_ingestion(pdf_content):
+    from nexusai.bootstrap import create_document_ingestion_service
+
+    service = create_document_ingestion_service()
+
+    result = service.ingest("research.pdf", pdf_content)
+
+    assert result.parsed_document.page_count == 3
+    assert result.metrics.page_count == 3
+    assert result.metrics.source_bytes == len(pdf_content)
+    assert result.metrics.elapsed_ms >= 0
+    assert "NexusAI" in result.parsed_document.text
+    assert not result.parsed_document.pages[1].has_text
