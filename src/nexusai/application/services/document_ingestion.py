@@ -5,7 +5,7 @@ from time import perf_counter
 
 from nexusai.application.services.document_validation import DocumentValidator
 from nexusai.core.exceptions import DocumentProcessingError
-from nexusai.domain.entities.document import DocumentFormat
+from nexusai.domain.entities.document import Document, DocumentFormat
 from nexusai.domain.entities.parsed_document import ParsedDocument
 from nexusai.domain.interfaces.document_parser import DocumentParser
 
@@ -49,6 +49,24 @@ class DocumentIngestionService:
             filename,
             content,
         )
+
+        return self._extract(document, content, started)
+
+    def extract_validated(
+        self,
+        document: Document,
+        content: bytes,
+    ) -> IngestionResult:
+        """Extract a document already accepted by the validator."""
+
+        return self._extract(document, content, perf_counter())
+
+    def _extract(
+        self,
+        document: Document,
+        content: bytes,
+        started: float,
+    ) -> IngestionResult:
 
         parser = (
             self.pdf_parser

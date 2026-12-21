@@ -9,11 +9,13 @@ from datetime import datetime
 from hashlib import sha256
 from math import hypot, isclose, isfinite
 from pathlib import Path
+from re import fullmatch
 from struct import pack, unpack
 from uuid import UUID
 
 from nexusai.core.exceptions import (
     ConfigurationError,
+    DocumentNotFoundError,
     InvalidInputError,
     NexusAIError,
     StorageError,
@@ -22,6 +24,7 @@ from nexusai.domain.entities.document import Document, DocumentFormat
 from nexusai.domain.entities.document_chunk import DocumentChunk
 from nexusai.domain.entities.embedded_chunk import EmbeddedChunk
 from nexusai.domain.interfaces.embedding_model import EmbeddingVector
+from nexusai.domain.interfaces.knowledge_repository import StoredDocument
 from nexusai.infrastructure.vectorstores.faiss_store import (
     DEFAULT_MAX_VECTORS,
     FaissVectorStore,
@@ -345,6 +348,102 @@ class SQLiteKnowledgeStore:
                 """,
                 rows,
             )
+
+    def _lookup_document(
+        self,
+        statement: str,
+        value: str,
+    ) -> StoredDocument | None:
+        """Read and verify document metadata without loading vectors."""
+
+        with self._connection() as connection:
+            connection.execute("BEGIN")
+            self._check_configuration(connection)
+
+            row = connection.execute(
+                statement,
+                (value,),
+            ).fetchone()
+
+            if row is None:
+                return None
+
+            try:
+                document = Document(
+                    document_id=UUID(row["document_id"]),
+                    filename=row["filename"],
+                    size_bytes=row["size_bytes"],
+                    sha256=row["sha256"],
+                    created_at=datetime.fromisoformat(row["created_at"]),
+                )
+
+                count = row["chunk_count"]
+
+                if not _positive_integer(count):
+                    raise ValueError("Invalid stored chunk count.")
+
+                if _document_fingerprint(document, count) != row["metadata_sha256"]:
+                    raise ValueError("Stored metadata mismatch.")
+
+                actual_count = int(
+                    connection.execute(
+                        "SELECT COUNT(*) FROM chunks WHERE document_id = ?",
+                        (str(document.document_id),),
+                    ).fetchone()[0]
+                )
+
+                if actual_count != count:
+                    raise ValueError("Stored chunk count mismatch.")
+
+            except (
+                ValueError,
+                TypeError,
+                KeyError,
+                IndexError,
+                NexusAIError,
+            ) as error:
+                raise StorageError(
+                    "Stored document metadata verification failed."
+                ) from error
+
+            return StoredDocument(
+                document=document,
+                chunk_count=count,
+            )
+
+    def find_document(
+        self,
+        fingerprint: str,
+    ) -> StoredDocument | None:
+
+        if (
+            not isinstance(fingerprint, str)
+            or fullmatch(r"[0-9a-f]{64}", fingerprint) is None
+        ):
+            raise InvalidInputError("Invalid document fingerprint.")
+
+        return self._lookup_document(
+            "SELECT * FROM documents WHERE sha256 = ?",
+            fingerprint,
+        )
+
+    def get_document(
+        self,
+        document_id: UUID,
+    ) -> StoredDocument:
+
+        if not isinstance(document_id, UUID):
+            raise InvalidInputError("Invalid document identifier.")
+
+        stored = self._lookup_document(
+            "SELECT * FROM documents WHERE document_id = ?",
+            str(document_id),
+        )
+
+        if stored is None:
+            raise DocumentNotFoundError()
+
+        return stored
 
     def load_snapshot(self) -> KnowledgeSnapshot:
         """Restore and verify stored document metadata and vectors."""
