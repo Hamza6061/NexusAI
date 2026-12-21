@@ -2,13 +2,13 @@
 
 from dataclasses import dataclass
 from re import match
-from unicodedata import category
 
 from nexusai.core.exceptions import (
     ConfigurationError,
     InvalidInputError,
     UnsupportedDocumentError,
 )
+from nexusai.domain.document_content import decode_text_content
 from nexusai.domain.entities.document import Document, DocumentFormat
 
 DEFAULT_MAX_DOCUMENT_SIZE = 20 * 1024 * 1024
@@ -53,7 +53,7 @@ class DocumentValidator:
         if document_format == DocumentFormat.PDF:
             self._validate_pdf(content)
         else:
-            self._validate_text(content)
+            decode_text_content(content)
 
         return Document.from_bytes(filename, content)
 
@@ -74,30 +74,3 @@ class DocumentValidator:
 
         if not content.rstrip(b"\t\n\f\r ").endswith(b"%%EOF"):
             raise InvalidInputError("The PDF end-of-file marker is missing.")
-
-    @staticmethod
-    def _validate_text(content: bytes) -> None:
-        """Require readable UTF-8 text without prohibited controls."""
-
-        try:
-            text = content.decode("utf-8-sig")
-        except UnicodeDecodeError as error:
-            raise UnsupportedDocumentError(
-                "Text document is not valid UTF-8."
-            ) from error
-
-        if not text.strip():
-            raise InvalidInputError("Text document has no meaningful content.")
-
-        if text.lstrip().startswith("%PDF-"):
-            raise UnsupportedDocumentError(
-                "PDF content cannot be submitted as a text document."
-            )
-
-        if any(
-            category(character) == "Cc" and character not in "\t\r\n"
-            for character in text
-        ):
-            raise InvalidInputError(
-                "Text document contains prohibited control characters."
-            )
