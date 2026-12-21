@@ -2,14 +2,17 @@
 
 import logging
 import os
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
+from uuid import UUID
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
+from nexusai.api.error_handlers import register_exception_handlers
 from nexusai.api.main import create_app
 from nexusai.core.config import Settings, get_settings
 from nexusai.core.exceptions import (
@@ -403,3 +406,219 @@ def test_unexpected_production_error(capsys):
     assert "Unexpected application error" in logs
     assert "RuntimeError" in logs
     assert "PRIVATE_INTERNAL_DIAGNOSTIC" not in logs
+
+
+def assert_trace_headers(response) -> str:
+    request_id = response.headers["x-request-id"]
+
+    parsed = UUID(request_id)
+
+    assert parsed.version == 4
+    assert parsed.hex == request_id
+
+    elapsed = float(response.headers["x-response-time-ms"])
+
+    assert 0 <= elapsed < float("inf")
+
+    return request_id
+
+
+def test_request_trace_headers(client):
+    response = client.get("/health")
+
+    assert response.status_code == 200
+    assert_trace_headers(response)
+
+
+def test_request_ids_are_unique(client):
+    identifiers = {assert_trace_headers(client.get("/health")) for _ in range(5)}
+
+    assert len(identifiers) == 5
+
+
+def test_client_request_id_is_ignored(client):
+    supplied_id = "UNTRUSTED_CLIENT_VALUE"
+
+    response = client.get(
+        "/health",
+        headers={"X-Request-ID": supplied_id},
+    )
+
+    assert assert_trace_headers(response) != supplied_id
+
+
+def test_request_state_matches_response_header():
+    app = create_app()
+
+    @app.get("/__test__/request-state")
+    async def request_state(request: Request) -> dict[str, str]:
+        return {"request_id": request.state.request_id}
+
+    with TestClient(app) as client:
+        response = client.get("/__test__/request-state")
+
+    assert response.json()["request_id"] == assert_trace_headers(response)
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "status"),
+    [
+        ("GET", "/unknown-endpoint", 404),
+        ("POST", "/health", 405),
+    ],
+)
+def test_trace_on_framework_errors(client, method, path, status):
+    response = client.request(method, path)
+
+    assert response.status_code == status
+    assert_trace_headers(response)
+
+
+def test_trace_on_validation_error(capsys):
+    app = create_app()
+
+    @app.get("/__test__/trace-validation")
+    async def validate(count: int) -> dict[str, int]:
+        return {"count": count}
+
+    with TestClient(app) as client:
+        response = client.get("/__test__/trace-validation?count=invalid")
+
+    assert response.status_code == 422
+
+    request_id = assert_trace_headers(response)
+
+    logs = capsys.readouterr().err
+
+    assert "Request validation failed" in logs
+    assert f"request_id={request_id}" in logs
+
+
+def test_trace_on_application_error(capsys):
+    app = create_app()
+
+    @app.get("/__test__/trace-application-error")
+    async def raise_error() -> None:
+        raise ModelUnavailableError("PRIVATE_DIAGNOSTIC")
+
+    with TestClient(app) as client:
+        response = client.get("/__test__/trace-application-error")
+
+    assert response.status_code == 503
+
+    request_id = assert_trace_headers(response)
+    logs = capsys.readouterr().err
+
+    assert "code=model_unavailable" in logs
+    assert f"request_id={request_id}" in logs
+    assert "PRIVATE_DIAGNOSTIC" not in logs
+
+
+def test_trace_on_unexpected_error(capsys):
+    app = create_app(
+        Settings(
+            environment="production",
+            debug=True,
+        )
+    )
+
+    @app.get("/__test__/trace-unexpected-error")
+    async def raise_error() -> None:
+        raise RuntimeError("PRIVATE_DIAGNOSTIC")
+
+    with TestClient(
+        app,
+        raise_server_exceptions=False,
+    ) as client:
+        response = client.get("/__test__/trace-unexpected-error")
+
+    assert response.status_code == 500
+
+    request_id = assert_trace_headers(response)
+    logs = capsys.readouterr().err
+
+    assert "Unexpected application error" in logs
+    assert f"request_id={request_id}" in logs
+    assert "PRIVATE_DIAGNOSTIC" not in response.text
+
+
+def test_sensitive_request_data_not_logged(capsys):
+    app = create_app()
+
+    @app.post("/__test__/private/{document_id}")
+    async def process_document(
+        document_id: str,
+        request: Request,
+    ) -> dict[str, str]:
+        await request.body()
+        return {"status": "ok"}
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/__test__/private/PRIVATE_PATH?value=PRIVATE_QUERY",
+            json={"text": "PRIVATE_BODY"},
+            headers={
+                "Authorization": "Bearer PRIVATE_AUTH",
+                "Cookie": "session=PRIVATE_COOKIE",
+                "X-Request-ID": "PRIVATE_CLIENT_ID",
+            },
+        )
+
+    assert response.status_code == 200
+
+    request_id = assert_trace_headers(response)
+    logs = capsys.readouterr().err
+
+    assert f"request_id={request_id}" in logs
+    assert "route=/__test__/private/{document_id}" in logs
+
+    for sensitive_value in (
+        "PRIVATE_PATH",
+        "PRIVATE_QUERY",
+        "PRIVATE_BODY",
+        "PRIVATE_AUTH",
+        "PRIVATE_COOKIE",
+        "PRIVATE_CLIENT_ID",
+    ):
+        assert sensitive_value not in logs
+
+
+def test_streaming_response_preserves_content():
+    app = create_app()
+
+    @app.get("/__test__/stream")
+    async def stream() -> StreamingResponse:
+        async def chunks() -> AsyncIterator[bytes]:
+            yield b"part-one"
+            yield b"part-two"
+
+        return StreamingResponse(
+            chunks(),
+            media_type="text/plain",
+        )
+
+    with TestClient(app) as client:
+        with client.stream("GET", "/__test__/stream") as response:
+            assert response.status_code == 200
+            assert_trace_headers(response)
+            assert response.read() == b"part-onepart-two"
+
+
+def test_error_handler_without_tracing_middleware():
+    app = FastAPI()
+
+    register_exception_handlers(app)
+
+    @app.get("/__test__/standalone-error")
+    async def raise_error() -> None:
+        raise RuntimeError("PRIVATE_DIAGNOSTIC")
+
+    with TestClient(
+        app,
+        raise_server_exceptions=False,
+    ) as client:
+        response = client.get("/__test__/standalone-error")
+
+    assert response.status_code == 500
+    assert response.json()["code"] == "internal_server_error"
+    assert "x-request-id" not in response.headers

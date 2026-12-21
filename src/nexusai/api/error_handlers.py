@@ -9,6 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from nexusai.api.middleware import build_trace_headers
 from nexusai.api.schemas.errors import ErrorResponse
 from nexusai.core.exceptions import (
     ConfigurationError,
@@ -47,7 +48,7 @@ def get_error_status(error: NexusAIError) -> int:
 
 
 async def handle_nexusai_error(
-    _request: Request,
+    request: Request,
     exception: Exception,
 ) -> JSONResponse:
     """Convert application exceptions into safe JSON responses."""
@@ -62,9 +63,10 @@ async def handle_nexusai_error(
 
     logger.log(
         level,
-        "Application error: code=%s status=%s",
+        "Application error: code=%s status=%s request_id=%s",
         payload.code,
         status_code,
+        getattr(request.state, "request_id", "unavailable"),
     )
 
     return JSONResponse(
@@ -74,7 +76,7 @@ async def handle_nexusai_error(
 
 
 async def handle_http_error(
-    _request: Request,
+    request: Request,
     exception: Exception,
 ) -> Response:
     """Return a standardised HTTP error response."""
@@ -102,8 +104,9 @@ async def handle_http_error(
 
     logger.log(
         level,
-        "HTTP error: status=%s",
+        "HTTP error: status=%s request_id=%s",
         status_code,
+        getattr(request.state, "request_id", "unavailable"),
     )
 
     return JSONResponse(
@@ -114,12 +117,15 @@ async def handle_http_error(
 
 
 async def handle_validation_error(
-    _request: Request,
+    request: Request,
     _exception: Exception,
 ) -> JSONResponse:
     """Return a safe request validation response."""
 
-    logger.warning("Request validation failed")
+    logger.warning(
+        "Request validation failed: request_id=%s",
+        getattr(request.state, "request_id", "unavailable"),
+    )
 
     payload = ErrorResponse(
         code="validation_error",
@@ -133,14 +139,15 @@ async def handle_validation_error(
 
 
 async def handle_unexpected_error(
-    _request: Request,
+    request: Request,
     exception: Exception,
 ) -> JSONResponse:
     """Return a generic response for unexpected failures."""
 
     logger.error(
-        "Unexpected application error: type=%s",
+        "Unexpected application error: type=%s request_id=%s",
         type(exception).__name__,
+        getattr(request.state, "request_id", "unavailable"),
     )
 
     payload = ErrorResponse(
@@ -148,9 +155,21 @@ async def handle_unexpected_error(
         message="An unexpected application error occurred.",
     )
 
+    request_id = getattr(request.state, "request_id", None)
+    started_at = getattr(request.state, "request_started_at", None)
+
+    headers: dict[str, str] = {}
+
+    if isinstance(request_id, str) and isinstance(started_at, float):
+        headers = build_trace_headers(
+            request_id,
+            started_at,
+        )
+
     return JSONResponse(
         status_code=500,
         content=payload.model_dump(mode="json"),
+        headers=headers,
     )
 
 
