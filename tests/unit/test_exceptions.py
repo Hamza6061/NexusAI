@@ -120,9 +120,7 @@ def test_exception_chaining():
         try:
             raise ValueError("Internal parser failure")
         except ValueError as error:
-            raise DocumentProcessingError(
-                "Document extraction failed"
-            ) from error
+            raise DocumentProcessingError("Document extraction failed") from error
 
     assert isinstance(caught.value.__cause__, ValueError)
 

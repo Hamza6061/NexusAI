@@ -1,0 +1,78 @@
+name: NexusAI CI
+
+"on":
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: macOS ARM64 - Python 3.12
+    runs-on: macos-26
+    timeout-minutes: 25
+
+    env:
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+      PIP_NO_INPUT: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Configure Python environment
+        run: |
+          brew install python@3.12
+          PYTHON="$(brew --prefix python@3.12)/bin/python3.12"
+          "$PYTHON" -c 'import platform, sys; assert sys.version_info[:2] == (3, 12); assert sys.version_info[:3] >= (3, 12, 16); assert platform.machine() == "arm64"; print(sys.version); print(platform.platform())'
+          "$PYTHON" -m venv .venv
+
+      - name: Download verified dependency wheels
+        run: |
+          .venv/bin/python -m pip download \
+            --no-index \
+            --only-binary=:all: \
+            --no-deps \
+            --require-hashes \
+            --dest "$RUNNER_TEMP/nexusai-wheels" \
+            -r configs/wheels-macos-arm64-py312.txt
+
+      - name: Install pinned dependencies
+        run: |
+          .venv/bin/python -m pip install \
+            --no-index \
+            --only-binary=:all: \
+            --find-links "$RUNNER_TEMP/nexusai-wheels" \
+            -c configs/constraints-macos-arm64-py312.txt \
+            "pip==26.3.1"
+
+          .venv/bin/python -m pip install \
+            --no-index \
+            --only-binary=:all: \
+            --find-links "$RUNNER_TEMP/nexusai-wheels" \
+            -c configs/constraints-macos-arm64-py312.txt \
+            -e ".[rag,frontend,dev]"
+
+      - name: Verify dependency consistency
+        run: .venv/bin/python -m pip check
+
+      - name: Run engineering quality gates
+        run: |
+          .venv/bin/python -m pre_commit run --all-files --verbose
+
+      - name: Audit dependency vulnerabilities
+        run: |
+          .venv/bin/python -m pip_audit --skip-editable -s osv

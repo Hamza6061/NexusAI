@@ -23,9 +23,7 @@ class Settings(BaseSettings):
 
     app_name: str = "NexusAI"
 
-    environment: Literal[
-        "development", "testing", "production"
-    ] = "development"
+    environment: Literal["development", "testing", "production"] = "development"
 
     debug: bool = False
 
@@ -39,9 +37,7 @@ class Settings(BaseSettings):
 
     data_dir: Path = Path("data")
 
-    log_level: Literal[
-        "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"
-    ] = "INFO"
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
 
     @property
     def app_version(self) -> str:

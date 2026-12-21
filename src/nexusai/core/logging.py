@@ -7,10 +7,7 @@ from nexusai.core.config import Settings, get_settings
 LOGGER_NAME = "nexusai"
 HANDLER_NAME = "nexusai.console"
 
-LOG_FORMAT = (
-    "%(asctime)s | %(levelname)s | "
-    "%(name)s | %(message)s"
-)
+LOG_FORMAT = "%(asctime)s | %(levelname)s | %(name)s | %(message)s"
 
 
 def configure_logging(

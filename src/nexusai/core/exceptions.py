@@ -8,15 +8,10 @@ class NexusAIError(Exception):
 
     code: ClassVar[str] = "nexusai_error"
 
-    public_message: ClassVar[str] = (
-        "An unexpected application error occurred."
-    )
+    public_message: ClassVar[str] = "An unexpected application error occurred."
 
     def __init__(self, diagnostic: str | None = None) -> None:
-        super().__init__(
-            diagnostic if diagnostic is not None
-            else self.public_message
-        )
+        super().__init__(diagnostic if diagnostic is not None else self.public_message)
 
     def to_public_dict(self) -> dict[str, str]:
         """Return a client-facing error without internal diagnostics."""

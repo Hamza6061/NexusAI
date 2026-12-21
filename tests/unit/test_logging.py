@@ -109,9 +109,7 @@ def test_duplicate_handler_prevention():
     assert first is second
 
     handlers = [
-        handler
-        for handler in first.handlers
-        if handler.get_name() == "nexusai.console"
+        handler for handler in first.handlers if handler.get_name() == "nexusai.console"
     ]
 
     assert len(handlers) == 1
@@ -146,3 +144,14 @@ def test_environment_logging_level(monkeypatch):
     logger = configure_logging()
 
     assert logger.level == logging.ERROR
+
+
+def test_preserves_unrelated_handler():
+    logger = logging.getLogger("nexusai")
+    unrelated = logging.NullHandler()
+    logger.addHandler(unrelated)
+
+    configured = configure_logging()
+
+    assert unrelated in configured.handlers
+    assert configure_logging() is configured
