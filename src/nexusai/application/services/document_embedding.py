@@ -1,6 +1,6 @@
 """Document and query embedding orchestration."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from math import hypot, isclose, isfinite
 from time import perf_counter
 
@@ -9,19 +9,11 @@ from nexusai.core.exceptions import (
     ModelUnavailableError,
 )
 from nexusai.domain.entities.document_chunk import DocumentChunk
+from nexusai.domain.entities.embedded_chunk import EmbeddedChunk as EmbeddedChunk
 from nexusai.domain.interfaces.embedding_model import (
     EmbeddingModel,
     EmbeddingVector,
 )
-
-
-@dataclass(frozen=True, slots=True)
-class EmbeddedChunk:
-    """A source chunk associated with a semantic vector."""
-
-    chunk: DocumentChunk
-    model_key: str
-    vector: EmbeddingVector = field(repr=False)
 
 
 @dataclass(frozen=True, slots=True)
