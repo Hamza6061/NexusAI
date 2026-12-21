@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from nexusai.api.error_handlers import register_exception_handlers
 from nexusai.api.routes.health import router as health_router
 from nexusai.core.config import Settings, get_settings
 from nexusai.core.logging import configure_logging
@@ -39,6 +40,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
 
     app.state.settings = config
+    register_exception_handlers(app)
     app.include_router(health_router)
 
     return app

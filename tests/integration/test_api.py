@@ -6,10 +6,23 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from pydantic import BaseModel
 
 from nexusai.api.main import create_app
 from nexusai.core.config import Settings, get_settings
+from nexusai.core.exceptions import (
+    ConfigurationError,
+    DocumentNotFoundError,
+    DocumentProcessingError,
+    InvalidInputError,
+    ModelUnavailableError,
+    NexusAIError,
+    RetrievalError,
+    StorageError,
+    UnsupportedDocumentError,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -116,11 +129,25 @@ def test_swagger_documentation(client):
 
 
 def test_unknown_endpoint(client):
-    assert client.get("/unknown-endpoint").status_code == 404
+    response = client.get("/unknown-endpoint")
+
+    assert response.status_code == 404
+    assert response.json() == {
+        "code": "http_404",
+        "message": "Not Found",
+    }
 
 
 def test_unsupported_http_method(client):
-    assert client.post("/health").status_code == 405
+    response = client.post("/health")
+
+    assert response.status_code == 405
+    assert "GET" in response.headers["allow"]
+
+    assert response.json() == {
+        "code": "http_405",
+        "message": "Method Not Allowed",
+    }
 
 
 @pytest.mark.parametrize(
@@ -156,3 +183,223 @@ def test_application_lifecycle(capsys):
     shutdown = capsys.readouterr().err
 
     assert "NexusAI shutting down" in shutdown
+
+
+class SpecialisedInvalidInputError(InvalidInputError):
+    """Verify that inherited exceptions use their parent mapping."""
+
+
+@pytest.mark.parametrize(
+    ("error_type", "expected_status"),
+    [
+        (InvalidInputError, 400),
+        (DocumentNotFoundError, 404),
+        (UnsupportedDocumentError, 415),
+        (DocumentProcessingError, 422),
+        (ModelUnavailableError, 503),
+        (StorageError, 500),
+        (RetrievalError, 500),
+        (ConfigurationError, 500),
+        (NexusAIError, 500),
+        (SpecialisedInvalidInputError, 400),
+    ],
+)
+def test_application_error_handling(
+    error_type,
+    expected_status,
+    capsys,
+):
+    """Verify HTTP translation, response safety and logging."""
+
+    diagnostic = "PRIVATE_INTERNAL_DIAGNOSTIC"
+
+    app = create_app(
+        Settings(
+            environment="testing",
+            log_level="INFO",
+        )
+    )
+
+    @app.get("/__test__/error")
+    async def raise_test_error() -> None:
+        raise error_type(diagnostic)
+
+    with TestClient(app) as test_client:
+        response = test_client.get("/__test__/error")
+
+    assert response.status_code == expected_status
+
+    assert response.headers["content-type"] == "application/json"
+
+    assert response.json() == {
+        "code": error_type.code,
+        "message": error_type.public_message,
+    }
+
+    assert diagnostic not in response.text
+
+    logs = capsys.readouterr().err
+
+    expected_level = "ERROR" if expected_status >= 500 else "WARNING"
+
+    assert f" | {expected_level} | " in logs
+    assert f"code={error_type.code}" in logs
+    assert f"status={expected_status}" in logs
+    assert diagnostic not in logs
+
+
+@pytest.mark.parametrize(
+    ("status_code", "message", "headers"),
+    [
+        (401, "Unauthorized", {"WWW-Authenticate": "Bearer"}),
+        (503, "Service Unavailable", {"Retry-After": "60"}),
+        (499, "HTTP request failed.", {}),
+        (599, "HTTP request failed.", {}),
+    ],
+)
+def test_framework_http_error(status_code, message, headers):
+    app = create_app()
+
+    @app.get("/__test__/http-error")
+    async def raise_http_error() -> None:
+        raise HTTPException(
+            status_code=status_code,
+            detail="PRIVATE_INTERNAL_DIAGNOSTIC",
+            headers=headers,
+        )
+
+    with TestClient(app) as client:
+        response = client.get("/__test__/http-error")
+
+    assert response.status_code == status_code
+
+    assert response.json() == {
+        "code": f"http_{status_code}",
+        "message": message,
+    }
+
+    assert "PRIVATE_INTERNAL_DIAGNOSTIC" not in response.text
+
+    for key, value in headers.items():
+        assert response.headers[key] == value
+
+
+@pytest.mark.parametrize("status_code", [204, 205, 304])
+def test_http_response_without_body(status_code):
+    app = create_app()
+
+    @app.get("/__test__/empty-response")
+    async def empty_response() -> None:
+        raise HTTPException(
+            status_code=status_code,
+            detail="No response body allowed",
+        )
+
+    with TestClient(app) as client:
+        response = client.get("/__test__/empty-response")
+
+    assert response.status_code == status_code
+    assert response.content == b""
+
+
+@pytest.mark.parametrize(
+    "request_path",
+    [
+        "/__test__/validate/PRIVATE_INTERNAL_DIAGNOSTIC?limit=1",
+        "/__test__/validate/1?limit=PRIVATE_INTERNAL_DIAGNOSTIC",
+        "/__test__/validate/1",
+    ],
+)
+def test_request_parameter_validation(request_path):
+    app = create_app()
+
+    @app.get("/__test__/validate/{item_id}")
+    async def validate(item_id: int, limit: int) -> dict[str, int]:
+        return {"item_id": item_id, "limit": limit}
+
+    with TestClient(app) as client:
+        response = client.get(request_path)
+
+    assert response.status_code == 422
+
+    assert response.json() == {
+        "code": "validation_error",
+        "message": "The request failed validation.",
+    }
+
+    assert "PRIVATE_INTERNAL_DIAGNOSTIC" not in response.text
+
+
+class ValidationPayload(BaseModel):
+    count: int
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '{"count": "PRIVATE_INTERNAL_DIAGNOSTIC"}',
+        "{",
+    ],
+)
+def test_request_body_validation(body):
+    app = create_app()
+
+    @app.post("/__test__/validate-body")
+    async def validate_body(
+        payload: ValidationPayload,
+    ) -> ValidationPayload:
+        return payload
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/__test__/validate-body",
+            content=body,
+            headers={"Content-Type": "application/json"},
+        )
+
+    assert response.status_code == 422
+
+    assert response.json() == {
+        "code": "validation_error",
+        "message": "The request failed validation.",
+    }
+
+    assert "PRIVATE_INTERNAL_DIAGNOSTIC" not in response.text
+
+
+def test_unexpected_production_error(capsys):
+    settings = Settings(
+        environment="production",
+        debug=True,
+        log_level="INFO",
+    )
+
+    app = create_app(settings)
+
+    @app.get("/__test__/unexpected-error")
+    async def raise_unexpected_error() -> None:
+        raise RuntimeError("PRIVATE_INTERNAL_DIAGNOSTIC")
+
+    assert app.debug is False
+
+    with TestClient(
+        app,
+        raise_server_exceptions=False,
+    ) as client:
+        response = client.get("/__test__/unexpected-error")
+
+    assert response.status_code == 500
+
+    assert response.json() == {
+        "code": "internal_server_error",
+        "message": "An unexpected application error occurred.",
+    }
+
+    assert "PRIVATE_INTERNAL_DIAGNOSTIC" not in response.text
+    assert "Traceback" not in response.text
+
+    logs = capsys.readouterr().err
+
+    assert "Unexpected application error" in logs
+    assert "RuntimeError" in logs
+    assert "PRIVATE_INTERNAL_DIAGNOSTIC" not in logs
