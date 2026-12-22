@@ -62,9 +62,7 @@ rag = [
     "numpy==2.5.5",
 ]
 
-frontend = [
-    "streamlit==1.67.0",
-]
+# Frontend dependencies deferred due to CVE-2026-137940.
 
 dev = [
     "pytest==9.2.0",

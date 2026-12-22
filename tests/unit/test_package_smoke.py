@@ -38,7 +38,6 @@ DEPENDENCIES = [
     "faiss",
     "numpy",
     "torch",
-    "streamlit",
 ]
 
 

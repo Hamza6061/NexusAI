@@ -69,6 +69,7 @@ class RagResult:
     citations: tuple[EvidenceSource, ...]
 
     retrieved_count: int
+    retrieved_document_ids: tuple[UUID, ...]
     selected_count: int
 
     retrieval_ms: float
@@ -238,6 +239,9 @@ class RagService:
             answer=answer,
             citations=citations,
             retrieved_count=retrieval.result_count,
+            retrieved_document_ids=tuple(
+                hit.document.document_id for hit in retrieval.hits
+            ),
             selected_count=context.source_count,
             retrieval_ms=retrieval.elapsed_ms,
             context_ms=context_ms,

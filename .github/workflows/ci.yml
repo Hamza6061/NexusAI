@@ -64,7 +64,7 @@ jobs:
             --only-binary=:all: \
             --find-links "$RUNNER_TEMP/nexusai-wheels" \
             -c configs/constraints-macos-arm64-py312.txt \
-            -e ".[rag,frontend,dev]"
+            -e ".[rag,dev]"
 
       - name: Verify dependency consistency
         run: .venv/bin/python -m pip check
