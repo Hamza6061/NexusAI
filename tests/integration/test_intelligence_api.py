@@ -1,0 +1,440 @@
+"""Offline integration tests for document intelligence endpoints."""
+
+import logging
+from hashlib import sha256
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+
+from nexusai.api.main import create_app
+from nexusai.api.routes import intelligence
+from nexusai.application.services.grounded_context import (
+    INSUFFICIENT_EVIDENCE,
+)
+from nexusai.bootstrap import create_rag_service
+from nexusai.core.config import Settings
+from nexusai.core.exceptions import ModelUnavailableError
+from nexusai.domain.interfaces.language_model import GenerationResult
+
+pytestmark = pytest.mark.integration
+
+AI_TEXT = b"Neural networks learn from training data."
+FARM_TEXT = b"Rice cultivation requires irrigation."
+
+
+class FakeEmbedding:
+    dimension = 3
+    model_key = "api-test-embedding@v1"
+
+    def encode(self, texts):
+        vectors = []
+
+        for text in texts:
+            lowered = text.lower()
+
+            if "rice" in lowered:
+                vectors.append((0.0, 1.0, 0.0))
+            elif "unknown" in lowered:
+                vectors.append((0.0, 0.0, 1.0))
+            else:
+                vectors.append((1.0, 0.0, 0.0))
+
+        return tuple(vectors)
+
+
+class FakeLanguageModel:
+    model_key = "api-test-language@v1"
+
+    def __init__(self):
+        self.calls = []
+        self.text = "Neural networks learn from training data [S1]."
+
+    def generate(self, *, system_prompt, user_prompt):
+        self.calls.append((system_prompt, user_prompt))
+
+        return GenerationResult(
+            text=self.text,
+            model_key=self.model_key,
+            input_tokens=100,
+            output_tokens=12,
+            elapsed_ms=20.0,
+            load_ms=0.0,
+            tokens_per_second=50.0,
+        )
+
+
+@pytest.fixture(autouse=True)
+def isolated_api_logging():
+    """Preserve logging state between integration tests."""
+
+    logger = logging.getLogger("nexusai")
+
+    original_handlers = logger.handlers[:]
+    original_level = logger.level
+    original_propagation = logger.propagate
+
+    for handler in original_handlers:
+        logger.removeHandler(handler)
+
+    try:
+        yield
+    finally:
+        for handler in logger.handlers[:]:
+            logger.removeHandler(handler)
+
+            if handler.get_name() == "nexusai.console":
+                handler.close()
+
+        for handler in original_handlers:
+            logger.addHandler(handler)
+
+        logger.setLevel(original_level)
+        logger.propagate = original_propagation
+
+
+@pytest.fixture
+def model():
+    return FakeLanguageModel()
+
+
+@pytest.fixture
+def rag(tmp_path, model):
+    return create_rag_service(
+        database_path=tmp_path / "knowledge.sqlite3",
+        embedding_model=FakeEmbedding(),
+        language_model=model,
+    )
+
+
+@pytest.fixture
+def client(tmp_path, rag):
+    app = create_app(
+        Settings(environment="testing", data_dir=tmp_path),
+        rag_factory=lambda: rag,
+    )
+
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+def upload(client, filename="ai.txt", content=AI_TEXT):
+    return client.post(
+        "/api/v1/documents",
+        params={"filename": filename},
+        content=content,
+        headers={"Content-Type": "application/octet-stream"},
+    )
+
+
+def test_document_upload(client):
+    response = upload(client)
+
+    assert response.status_code == 201
+    data = response.json()
+
+    assert data["document"]["filename"] == "ai.txt"
+    assert data["document"]["format"] == "txt"
+    assert data["document"]["sha256"] == sha256(AI_TEXT).hexdigest()
+    assert data["document"]["size_bytes"] == len(AI_TEXT)
+    assert data["chunk_count"] == 1
+    assert data["reused"] is False
+
+
+def test_duplicate_upload(client):
+    first = upload(client)
+    second = upload(client, filename="duplicate.txt")
+
+    assert first.status_code == 201
+    assert second.status_code == 200
+    assert second.json()["reused"] is True
+
+    assert (
+        first.json()["document"]["document_id"]
+        == second.json()["document"]["document_id"]
+    )
+
+
+def test_semantic_search(client):
+    assert upload(client).status_code == 201
+    assert upload(client, "farm.txt", FARM_TEXT).status_code == 201
+
+    response = client.post(
+        "/api/v1/search",
+        json={"query": "Neural networks", "top_k": 2},
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+    hit = data["hits"][0]
+
+    assert data["result_count"] == 2
+    assert hit["document"]["filename"] == "ai.txt"
+    assert hit["chunk"]["text"] == AI_TEXT.decode()
+    assert hit["chunk"]["page_number"] == 1
+    assert hit["chunk"]["start_offset"] == 0
+    assert hit["chunk"]["end_offset"] == len(AI_TEXT)
+    assert hit["score"] == pytest.approx(1.0)
+
+
+def test_document_filter(client):
+    upload(client)
+    farm = upload(client, "farm.txt", FARM_TEXT).json()
+
+    response = client.post(
+        "/api/v1/search",
+        json={
+            "query": "Neural networks",
+            "document_id": farm["document"]["document_id"],
+        },
+    )
+
+    assert response.status_code == 200
+
+    hits = response.json()["hits"]
+
+    assert len(hits) == 1
+    assert hits[0]["document"]["filename"] == "farm.txt"
+
+
+def test_missing_page_filter(client):
+    upload(client)
+
+    response = client.post(
+        "/api/v1/search",
+        json={"query": "Neural networks", "page_number": 999},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["hits"] == []
+
+
+def test_grounded_answer(client, model):
+    document = upload(client).json()["document"]
+
+    response = client.post(
+        "/api/v1/ask",
+        json={"question": "How do neural networks learn?"},
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["status"] == "answered"
+    assert data["answered"] is True
+    assert "[S1]" in data["answer"]
+    assert data["citation_count"] == 1
+    assert data["citations"][0]["document_id"] == document["document_id"]
+    assert data["citations"][0]["filename"] == "ai.txt"
+    assert data["citations"][0]["text"] == AI_TEXT.decode()
+    assert data["generation"]["output_tokens"] == 12
+    assert len(model.calls) == 1
+
+
+def test_empty_knowledge_abstention(client, model):
+    response = client.post(
+        "/api/v1/ask",
+        json={"question": "Explain neural networks."},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "insufficient_evidence"
+    assert response.json()["answer"] == INSUFFICIENT_EVIDENCE
+    assert response.json()["citations"] == []
+    assert response.json()["generation"] is None
+    assert not model.calls
+
+
+def test_low_similarity_abstention(client, model):
+    upload(client)
+
+    response = client.post(
+        "/api/v1/ask",
+        json={"question": "unknown topic"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "insufficient_evidence"
+    assert not model.calls
+
+
+def test_invalid_model_citation(client, model):
+    upload(client)
+    model.text = "PRIVATE_UNVERIFIED_ANSWER [S999]."
+
+    response = client.post(
+        "/api/v1/ask",
+        json={"question": "Explain neural networks."},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "invalid_citations"
+    assert response.json()["citations"] == []
+    assert "PRIVATE_UNVERIFIED_ANSWER" not in response.text
+
+
+def test_missing_document_filter(client):
+    upload(client)
+
+    response = client.post(
+        "/api/v1/ask",
+        json={
+            "question": "Explain neural networks.",
+            "document_id": str(uuid4()),
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "insufficient_evidence"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"question": ""},
+        {"question": "   "},
+        {"question": "a" * 1001},
+        {"question": "AI", "top_k": 0},
+        {"question": "AI", "top_k": 21},
+        {"question": "AI", "top_k": True},
+        {"question": "AI", "top_k": "1"},
+        {"question": "AI", "page_number": 0},
+        {"question": "AI", "document_id": "invalid"},
+        {"question": "AI", "unexpected": True},
+    ],
+)
+def test_invalid_question_payload(client, payload):
+    response = client.post("/api/v1/ask", json=payload)
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "validation_error"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"query": ""},
+        {"query": " "},
+        {"query": "AI", "top_k": 21},
+    ],
+)
+def test_invalid_search_payload(client, payload):
+    response = client.post("/api/v1/search", json=payload)
+
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    "filename,content,status",
+    [
+        ("notes.txt", b"", 400),
+        ("../notes.txt", b"Hello", 400),
+        ("notes.txt", b"\xff", 415),
+        ("program.exe", b"Hello", 415),
+        ("document.pdf", b"Fake PDF", 415),
+    ],
+)
+def test_invalid_document(client, filename, content, status):
+    response = upload(client, filename, content)
+
+    assert response.status_code == status
+
+
+def test_unsupported_media_type(client):
+    response = client.post(
+        "/api/v1/documents",
+        params={"filename": "notes.txt"},
+        content=b"Hello",
+        headers={"Content-Type": "text/plain"},
+    )
+
+    assert response.status_code == 415
+
+
+def test_missing_filename(client):
+    response = client.post(
+        "/api/v1/documents",
+        content=b"Hello",
+        headers={"Content-Type": "application/octet-stream"},
+    )
+
+    assert response.status_code == 422
+
+
+def test_upload_limit_boundary(client, monkeypatch):
+    monkeypatch.setattr(intelligence, "MAX_UPLOAD_BYTES", 4)
+
+    assert upload(client, content=b"word").status_code == 201
+    assert upload(client, content=b"words").status_code == 413
+
+
+def test_lazy_initialization(tmp_path, rag):
+    calls = []
+
+    def factory():
+        calls.append(True)
+        return rag
+
+    app = create_app(
+        Settings(environment="testing", data_dir=tmp_path),
+        rag_factory=factory,
+    )
+
+    with TestClient(app) as client:
+        assert client.get("/health").status_code == 200
+        assert client.get("/openapi.json").status_code == 200
+        assert not calls
+
+        assert upload(client).status_code == 201
+
+        assert (
+            client.post(
+                "/api/v1/search",
+                json={"query": "AI"},
+            ).status_code
+            == 200
+        )
+
+        assert len(calls) == 1
+
+
+def test_default_runtime_factory(tmp_path, monkeypatch, rag):
+    calls = []
+
+    def factory(*, database_path, device):
+        calls.append((database_path, device))
+        return rag
+
+    monkeypatch.setattr(
+        "nexusai.bootstrap.create_rag_service",
+        factory,
+    )
+
+    with TestClient(
+        create_app(Settings(environment="testing", data_dir=tmp_path))
+    ) as client:
+        assert upload(client).status_code == 201
+
+    assert calls == [(tmp_path / "database" / "nexusai.sqlite3", "cpu")]
+
+
+def test_model_unavailable(tmp_path):
+    def factory():
+        raise ModelUnavailableError("Local model unavailable.")
+
+    with TestClient(
+        create_app(
+            Settings(environment="testing", data_dir=tmp_path),
+            rag_factory=factory,
+        )
+    ) as client:
+        response = client.post(
+            "/api/v1/ask",
+            json={"question": "Explain AI."},
+        )
+
+    assert response.status_code == 503

@@ -122,7 +122,14 @@ def test_logging_reconfiguration():
 
     assert logger is updated
     assert updated.level == logging.ERROR
-    assert updated.handlers[0].level == logging.ERROR
+    handlers = [
+        handler
+        for handler in updated.handlers
+        if handler.get_name() == "nexusai.console"
+    ]
+
+    assert len(handlers) == 1
+    assert handlers[0].level == logging.ERROR
 
 
 def test_child_module_logging(capsys):

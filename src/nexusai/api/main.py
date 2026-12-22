@@ -1,18 +1,30 @@
 """NexusAI FastAPI application factory."""
 
-from collections.abc import AsyncIterator
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING
 
 from fastapi import FastAPI
 
+from nexusai.api.dependencies import RagRuntime
 from nexusai.api.error_handlers import register_exception_handlers
 from nexusai.api.middleware import RequestTracingMiddleware
 from nexusai.api.routes.health import router as health_router
+from nexusai.api.routes.intelligence import router as intelligence_router
 from nexusai.core.config import Settings, get_settings
 from nexusai.core.logging import configure_logging
 
+if TYPE_CHECKING:
+    from nexusai.application.services.rag import RagService
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+
+def create_app(
+    settings: Settings | None = None,
+    *,
+    rag_factory: Callable[[], RagService] | None = None,
+) -> FastAPI:
     """Create a configured NexusAI application."""
 
     config = get_settings() if settings is None else settings
@@ -41,8 +53,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
 
     app.state.settings = config
+    app.state.rag_runtime = RagRuntime(config, rag_factory)
+
     register_exception_handlers(app)
     app.add_middleware(RequestTracingMiddleware)
+
     app.include_router(health_router)
+    app.include_router(intelligence_router)
 
     return app
