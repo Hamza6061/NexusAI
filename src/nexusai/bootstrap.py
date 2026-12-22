@@ -13,8 +13,14 @@ from nexusai.application.services.document_validation import (
     DEFAULT_MAX_DOCUMENT_SIZE,
     DocumentValidator,
 )
+from nexusai.application.services.grounded_context import (
+    ContextPolicy,
+    GroundedContextBuilder,
+)
+from nexusai.application.services.rag import RagService
 from nexusai.application.services.text_chunking import TextChunker
 from nexusai.domain.interfaces.embedding_model import EmbeddingModel
+from nexusai.domain.interfaces.language_model import LanguageModel
 from nexusai.infrastructure.parsers.pdf_parser import (
     DEFAULT_MAX_PDF_CHARACTERS,
     DEFAULT_MAX_PDF_PAGES,
@@ -79,4 +85,43 @@ def create_document_intelligence_service(
             model_key=model.model_key,
             dimension=model.dimension,
         ),
+    )
+
+
+def create_rag_service(
+    database_path: Path = Path("data/database/nexusai.sqlite3"),
+    *,
+    embedding_model: EmbeddingModel | None = None,
+    language_model: LanguageModel | None = None,
+    device: str = "cpu",
+    generation_lock_path: Path = Path("configs/generation-model-lock.json"),
+    context_policy: ContextPolicy | None = None,
+) -> RagService:
+    """Assemble persistent retrieval and local generation."""
+
+    if language_model is None:
+        from nexusai.infrastructure.llms.ollama import (
+            OllamaLanguageModel,
+        )
+
+        language_model = OllamaLanguageModel(
+            lock_path=generation_lock_path,
+        )
+
+    return RagService(
+        knowledge=create_document_intelligence_service(
+            database_path=database_path,
+            model=embedding_model,
+            device=device,
+        ),
+        context_builder=GroundedContextBuilder(
+            policy=(
+                context_policy
+                if context_policy is not None
+                else ContextPolicy(
+                    max_user_prompt_characters=5800,
+                )
+            ),
+        ),
+        model=language_model,
     )
