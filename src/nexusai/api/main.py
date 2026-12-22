@@ -13,6 +13,7 @@ from nexusai.api.error_handlers import register_exception_handlers
 from nexusai.api.middleware import RequestTracingMiddleware
 from nexusai.api.routes.health import router as health_router
 from nexusai.api.routes.intelligence import router as intelligence_router
+from nexusai.api.routes.streaming import router as streaming_router
 from nexusai.core.config import Settings, get_settings
 from nexusai.core.logging import configure_logging
 
@@ -60,5 +61,6 @@ def create_app(
 
     app.include_router(health_router)
     app.include_router(intelligence_router)
+    app.include_router(streaming_router)
 
     return app

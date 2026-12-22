@@ -438,3 +438,161 @@ def test_model_unavailable(tmp_path):
         )
 
     assert response.status_code == 503
+
+
+def parse_stream_events(response):
+    import json
+
+    events = []
+
+    for block in response.text.split("\n\n"):
+        if not block or block.startswith(":"):
+            continue
+
+        lines = block.splitlines()
+
+        assert lines[0].startswith("event: ")
+        assert lines[1].startswith("data: ")
+
+        events.append(
+            (
+                lines[0].removeprefix("event: "),
+                json.loads(lines[1].removeprefix("data: ")),
+            )
+        )
+
+    return events
+
+
+def test_stream_grounded_answer(client):
+    assert upload(client).status_code == 201
+
+    response = client.post(
+        "/api/v1/ask/stream",
+        json={"question": "How do neural networks learn?"},
+    )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert response.headers["cache-control"] == "no-store"
+
+    events = parse_stream_events(response)
+
+    assert events[0] == ("processing", {"status": "processing"})
+    assert events[-1][0] == "result"
+
+    result = events[-1][1]
+
+    assert result["answered"] is True
+    assert result["citation_count"] == 1
+    assert result["citations"][0]["filename"] == "ai.txt"
+    assert "[S1]" in result["answer"]
+
+
+def test_stream_abstention(client, model):
+    response = client.post(
+        "/api/v1/ask/stream",
+        json={"question": "Explain neural networks."},
+    )
+
+    result = parse_stream_events(response)[-1][1]
+
+    assert result["status"] == "insufficient_evidence"
+    assert result["citations"] == []
+    assert not model.calls
+
+
+def test_stream_invalid_citation(client, model):
+    upload(client)
+    model.text = "PRIVATE_UNVERIFIED_STREAM [S999]."
+
+    response = client.post(
+        "/api/v1/ask/stream",
+        json={"question": "Explain neural networks."},
+    )
+
+    result = parse_stream_events(response)[-1][1]
+
+    assert result["status"] == "invalid_citations"
+    assert result["citations"] == []
+    assert "PRIVATE_UNVERIFIED_STREAM" not in response.text
+
+
+def test_stream_invalid_request(client):
+    response = client.post(
+        "/api/v1/ask/stream",
+        json={"question": ""},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "validation_error"
+
+
+def test_stream_provider_failure(client, model, monkeypatch):
+    upload(client)
+
+    def unavailable(**kwargs):
+        raise ModelUnavailableError("Local model unavailable.")
+
+    monkeypatch.setattr(model, "generate", unavailable)
+
+    response = client.post(
+        "/api/v1/ask/stream",
+        json={"question": "Explain neural networks."},
+    )
+
+    events = parse_stream_events(response)
+
+    assert events[-1][0] == "error"
+    assert events[-1][1]["status_code"] == 503
+
+
+def test_stream_unexpected_failure(client, model, monkeypatch):
+    upload(client)
+
+    def unavailable(**kwargs):
+        raise RuntimeError("PRIVATE_INTERNAL_STREAM_ERROR")
+
+    monkeypatch.setattr(model, "generate", unavailable)
+
+    response = client.post(
+        "/api/v1/ask/stream",
+        json={"question": "Explain neural networks."},
+    )
+
+    events = parse_stream_events(response)
+
+    assert events[-1][0] == "error"
+    assert events[-1][1]["status_code"] == 500
+    assert "PRIVATE_INTERNAL_STREAM_ERROR" not in response.text
+
+
+def test_stream_heartbeat(client, model, monkeypatch):
+    from time import sleep
+
+    from nexusai.api.routes import streaming
+
+    upload(client)
+
+    original = model.generate
+
+    def delayed(**kwargs):
+        sleep(0.05)
+        return original(**kwargs)
+
+    monkeypatch.setattr(model, "generate", delayed)
+    monkeypatch.setattr(streaming, "HEARTBEAT_SECONDS", 0.005)
+
+    response = client.post(
+        "/api/v1/ask/stream",
+        json={"question": "Explain neural networks."},
+    )
+
+    assert ": keep-alive" in response.text
+    assert parse_stream_events(response)[-1][0] == "result"
+
+
+def test_stream_openapi_registration(client):
+    specification = client.get("/openapi.json").json()
+
+    assert "/api/v1/ask/stream" in specification["paths"]
