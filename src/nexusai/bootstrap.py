@@ -58,6 +58,7 @@ def create_document_intelligence_service(
     lock_path: Path = Path("configs/embedding-model-lock.json"),
     chunk_size: int = 600,
     chunk_overlap: int = 100,
+    hybrid_retrieval: bool = False,
 ) -> DocumentIntelligenceService:
     """Assemble the persistent document intelligence pipeline."""
 
@@ -80,6 +81,7 @@ def create_document_intelligence_service(
             overlap_characters=chunk_overlap,
         ),
         embedding=DocumentEmbeddingService(model=model),
+        hybrid_retrieval=hybrid_retrieval,
         repository=SQLiteKnowledgeStore(
             database_path,
             model_key=model.model_key,
@@ -96,6 +98,7 @@ def create_rag_service(
     device: str = "cpu",
     generation_lock_path: Path = Path("configs/generation-model-lock.json"),
     context_policy: ContextPolicy | None = None,
+    hybrid_retrieval: bool = False,
 ) -> RagService:
     """Assemble persistent retrieval and local generation."""
 
@@ -113,6 +116,7 @@ def create_rag_service(
             database_path=database_path,
             model=embedding_model,
             device=device,
+            hybrid_retrieval=hybrid_retrieval,
         ),
         context_builder=GroundedContextBuilder(
             policy=(

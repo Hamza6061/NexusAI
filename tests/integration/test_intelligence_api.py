@@ -402,11 +402,12 @@ def test_lazy_initialization(tmp_path, rag):
         assert len(calls) == 1
 
 
-def test_default_runtime_factory(tmp_path, monkeypatch, rag):
+@pytest.mark.parametrize("hybrid", [False, True])
+def test_default_runtime_factory(tmp_path, monkeypatch, rag, hybrid):
     calls = []
 
-    def factory(*, database_path, device):
-        calls.append((database_path, device))
+    def factory(*, database_path, device, hybrid_retrieval):
+        calls.append((database_path, device, hybrid_retrieval))
         return rag
 
     monkeypatch.setattr(
@@ -415,11 +416,13 @@ def test_default_runtime_factory(tmp_path, monkeypatch, rag):
     )
 
     with TestClient(
-        create_app(Settings(environment="testing", data_dir=tmp_path))
+        create_app(
+            Settings(environment="testing", data_dir=tmp_path, hybrid_retrieval=hybrid)
+        )
     ) as client:
         assert upload(client).status_code == 201
 
-    assert calls == [(tmp_path / "database" / "nexusai.sqlite3", "cpu")]
+    assert calls == [(tmp_path / "database" / "nexusai.sqlite3", "cpu", hybrid)]
 
 
 def test_model_unavailable(tmp_path):

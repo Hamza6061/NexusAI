@@ -37,6 +37,8 @@ class Settings(BaseSettings):
 
     data_dir: Path = Path("data")
 
+    hybrid_retrieval: bool = False
+
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
 
     @property

@@ -40,18 +40,21 @@ def test_default_settings():
     assert settings.api_port == 8000
     assert settings.data_dir == Path("data")
     assert settings.log_level == "INFO"
+    assert settings.hybrid_retrieval is False
 
 
 def test_environment_override(monkeypatch):
     monkeypatch.setenv("NEXUSAI_API_PORT", "9000")
     monkeypatch.setenv("NEXUSAI_ENVIRONMENT", "testing")
     monkeypatch.setenv("NEXUSAI_DEBUG", "true")
+    monkeypatch.setenv("NEXUSAI_HYBRID_RETRIEVAL", "true")
 
     settings = Settings()
 
     assert settings.api_port == 9000
     assert settings.environment == "testing"
     assert settings.debug is True
+    assert settings.hybrid_retrieval is True
 
 
 def test_dotenv_loading():

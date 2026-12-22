@@ -7,6 +7,10 @@ from uuid import UUID
 from nexusai.application.services.document_embedding import (
     DocumentEmbeddingService,
 )
+from nexusai.application.services.hybrid_retrieval import (
+    candidate_limit,
+    rerank_candidates,
+)
 from nexusai.core.exceptions import ConfigurationError
 from nexusai.domain.interfaces.vector_store import (
     SearchHit,
@@ -32,6 +36,7 @@ class SemanticRetrievalService:
 
     embedding_service: DocumentEmbeddingService
     vector_store: VectorStore
+    hybrid: bool = False
 
     def __post_init__(self) -> None:
         model = self.embedding_service.model
@@ -59,10 +64,13 @@ class SemanticRetrievalService:
 
         hits = self.vector_store.search(
             vector,
-            top_k=top_k,
+            top_k=candidate_limit(top_k) if self.hybrid else top_k,
             document_id=document_id,
             page_number=page_number,
         )
+
+        if self.hybrid:
+            hits = rerank_candidates(query, hits, top_k=top_k)
 
         return RetrievalResult(
             hits=hits,

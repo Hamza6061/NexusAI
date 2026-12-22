@@ -29,6 +29,12 @@ def main() -> None:
         default=3,
     )
 
+    parser.add_argument(
+        "--hybrid",
+        action="store_true",
+        help="Enable hybrid candidate reranking",
+    )
+
     args = parser.parse_args()
 
     dataset_path = ROOT / "experiments/rag_benchmark_v1.json"
@@ -44,11 +50,13 @@ def main() -> None:
     print("Documents:", len(dataset["documents"]))
     print("Questions:", len(dataset["cases"]))
     print("Top-k:", args.top_k)
+    print("Retrieval:", "hybrid" if args.hybrid else "semantic")
 
     with TemporaryDirectory() as directory:
         rag = create_rag_service(
             database_path=Path(directory) / "benchmark.sqlite3",
             device="cpu",
+            hybrid_retrieval=args.hybrid,
         )
 
         document_names = {}
@@ -112,6 +120,7 @@ def main() -> None:
             "dataset_sha256": sha256(raw).hexdigest(),
             "platform": platform.platform(),
             "top_k": args.top_k,
+            "retrieval_strategy": "hybrid" if args.hybrid else "semantic",
             "generation_model": rag.model.model_key,
             "context_policy": asdict(rag.context_builder.policy),
             "summary": summary,

@@ -379,3 +379,84 @@ def test_default_model_factory(database, monkeypatch, model):
     )
 
     assert result.chunk_count == 1
+
+
+class IdentifierModel:
+    """Deterministic embedding model for lexical retrieval tests."""
+
+    dimension = 3
+    model_key = "identifier-model@v1"
+
+    def encode(self, texts):
+        from math import sqrt
+
+        vectors = []
+
+        for text in texts:
+            if text == "QZX-718":
+                score = 1.0
+            elif "QZX-718" in text:
+                score = 0.76
+            elif "primary" in text:
+                score = 0.90
+            else:
+                score = 0.85
+
+            vectors.append((score, sqrt(1.0 - score**2), 0.0))
+
+        return tuple(vectors)
+
+
+def test_hybrid_identifier_retrieval(database):
+    semantic = create_document_intelligence_service(
+        database_path=database,
+        model=IdentifierModel(),
+    )
+
+    primary = semantic.index_document(
+        "primary.txt",
+        b"The primary equipment maintenance procedure.",
+    )
+
+    semantic.index_document(
+        "secondary.txt",
+        b"Additional equipment maintenance instructions.",
+    )
+
+    target = semantic.index_document(
+        "identifier.txt",
+        b"QZX-718 is the equipment identification code.",
+    )
+
+    baseline = semantic.search("QZX-718", top_k=1)
+
+    assert baseline.hits[0].document == primary.document
+
+    hybrid = create_document_intelligence_service(
+        database_path=database,
+        model=IdentifierModel(),
+        hybrid_retrieval=True,
+    )
+
+    result = hybrid.search("QZX-718", top_k=1)
+
+    assert result.result_count == 1
+    assert result.hits[0].document == target.document
+    assert result.hits[0].score == pytest.approx(0.76)
+
+    filtered = hybrid.search(
+        "QZX-718",
+        top_k=1,
+        document_id=primary.document.document_id,
+        page_number=1,
+    )
+
+    assert filtered.hits[0].document == primary.document
+
+    duplicate = hybrid.index_document(
+        "copy.txt",
+        b"QZX-718 is the equipment identification code.",
+    )
+
+    assert duplicate.reused
+    assert duplicate.document == target.document

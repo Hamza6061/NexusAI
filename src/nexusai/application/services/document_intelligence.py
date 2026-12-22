@@ -63,12 +63,14 @@ class DocumentIntelligenceService:
         chunker: TextChunker,
         embedding: DocumentEmbeddingService,
         repository: KnowledgeRepository,
+        hybrid_retrieval: bool = False,
     ) -> None:
 
         self._ingestion = ingestion
         self._chunker = chunker
         self._embedding = embedding
         self._repository = repository
+        self._hybrid_retrieval = hybrid_retrieval
         self._retrieval: SemanticRetrievalService | None = None
         self._lock = RLock()
 
@@ -145,6 +147,7 @@ class DocumentIntelligenceService:
                 self._retrieval = SemanticRetrievalService(
                     embedding_service=self._embedding,
                     vector_store=self._repository.rebuild_index(),
+                    hybrid=self._hybrid_retrieval,
                 )
 
             result = self._retrieval.search(

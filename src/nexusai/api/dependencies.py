@@ -38,6 +38,7 @@ class RagRuntime:
                             self._settings.data_dir / "database" / "nexusai.sqlite3"
                         ),
                         device="cpu",
+                        hybrid_retrieval=self._settings.hybrid_retrieval,
                     )
                 else:
                     self._service = self._factory()
