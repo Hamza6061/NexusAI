@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <title>NexusAI — Private account</title>
+    <link rel="stylesheet" href="/accounts.css">
+    <script src="/accounts.js" defer></script>
+</head>
+<body>
+<header class="topbar">
+    <a href="/" class="brand"><span class="brand-mark" aria-hidden="true">N</span><span>Nexus<span class="accent">AI</span></span></a>
+    <a class="back" href="/">Back to workspace</a>
+</header>
+<main>
+    <section class="account-card" aria-labelledby="page-title">
+        <div class="card-top">
+            <span class="brand-mark large" aria-hidden="true">N</span>
+            <h1 id="page-title">Your private account</h1>
+            <p class="muted">Manage a test account within the owner-only deployment.</p>
+        </div>
+        <section id="signed-out" hidden>
+            <div class="mode-switch" aria-label="Account action">
+                <button id="choose-login" type="button" aria-pressed="true">Sign in</button>
+                <button id="choose-register" type="button" aria-pressed="false">Create account</button>
+            </div>
+            <form id="account-form" method="post" action="/accounts" autocomplete="on">
+                <label for="email">Email address</label>
+                <input id="email" type="email" name="email" autocomplete="username" maxlength="254" placeholder="name@example.com" required>
+                <label for="password">Password</label>
+                <input id="password" name="password" type="password" autocomplete="current-password" minlength="15" maxlength="128" required>
+                <div class="field" id="confirmation-field" hidden>
+                    <label for="confirm-password">Confirm password</label>
+                    <input id="confirm-password" type="password" minlength="15" maxlength="128" autocomplete="new-password">
+                </div>
+                <p class="assistive-copy">Use at least 15 characters and a password you do not use elsewhere.</p>
+                <button class="primary" id="submit" type="submit">Sign in</button>
+            </form>
+        </section>
+        <section id="signed-in" hidden>
+            <div class="profile">
+                <div class="profile-icon" aria-hidden="true">✓</div>
+                <div>
+                    <h2>Signed in</h2>
+                    <p id="account-email"></p>
+                </div>
+            </div>
+            <p class="muted">Your session expires after eight hours. Signing in again revokes your previous session.</p>
+            <button class="primary" id="sign-out" type="button">Sign out of account</button>
+        </section>
+        <p id="status" role="status" aria-live="polite">Checking account session…</p>
+        <aside>
+            <strong>Private pilot</strong>
+            <p>Account sign-in does not yet separate conversations, documents or research. The owner credential is still required to access NexusAI. Public registration is disabled.</p>
+        </aside>
+    </section>
+</main>
+</body>
+</html>

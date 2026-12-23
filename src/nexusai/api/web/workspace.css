@@ -129,3 +129,7 @@ textarea { width: 100%; resize: vertical; border: none; outline: none; line-heig
 .live-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 #stop { border-color: var(--accent); color: var(--accent); }
 #stop[hidden] { display: none; }
+
+#account-link { color: var(--accent); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 14px; text-decoration: none; text-align: center; }
+#account-link:hover { background: var(--bg); }
+#account-link[hidden] { display: none; }

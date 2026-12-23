@@ -822,6 +822,7 @@ api("/health").then(() => {
 
 api("/api/v1/chat/capabilities").then(capabilities => {
     cloudStreaming = capabilities.cloud_streaming === true;
+    $("account-link").hidden = capabilities.private_accounts !== true;
 }).catch(() => { cloudStreaming = false; });
 
 loadLibrary();

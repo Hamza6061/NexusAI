@@ -65,3 +65,39 @@ Public sign-up is deliberately disabled: tenant-scoped uploads, retrieval,
 conversations, research, authorization, durable quotas, account lifecycle,
 abuse controls, security review and hosted end-to-end testing are required
 before opening registration. This pilot is not a security certification.
+
+## Optional private account pilot (40B)
+
+With the production HTTPS owner gate already configured, opt in with
+`NEXUSAI_PRIVATE_ACCOUNTS_ENABLED=true`. Use the Private account link in the workspace, or navigate directly to
+`/accounts` after authenticating with the existing owner credential. Development and
+testing configurations do not expose the account page or endpoints, even if
+the switch is enabled. This is not a public sign-up feature.
+
+The account page supports registration, login, session inspection and logout.
+Email identifiers are case-insensitive, supported as ASCII identifiers only;
+they are **not verified** and there are no email messages, password-reset
+flows or OAuth integration yet. Use synthetic identities during the pilot.
+
+Passwords use randomly salted scrypt (N=2^17, r=8, p=1), requiring 15–128
+characters and preserving exact input. Only the encoded password hash is stored.
+Each successful login rotates a random session token; only its SHA-256 digest
+is persisted. The browser receives a host-only, Secure, HttpOnly, SameSite=Strict
+session cookie. Server-side lifetime is eight hours, and logout revokes the
+current token. There is one active session per account. Registration has a
+private capacity limit of 100 accounts; the existing owner request budget
+also covers registration, login and logout. Password hashing requires roughly
+128 MiB of memory per operation, so size the deployment accordingly.
+
+Accounts and account session digests are stored separately in
+`<data_dir>/accounts/accounts.sqlite3`. Keep that directory private and
+persist it with your other private data. Backups contain sensitive hashes and
+must be protected as production secrets.
+
+**An account cookie does not grant assistant, retrieval, research or document
+access and does not isolate those shared resources.** The original owner gate
+still applies to every route, including account operations. Do not disclose
+the owner credential or invite public users. Signing out of the test account
+does not clear HTTP Basic owner access. Before a public release, implement
+tenant-scoped authorisation and storage, account recovery, email verification,
+durable login abuse controls, credential lifecycle management and review.

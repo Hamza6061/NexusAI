@@ -48,6 +48,7 @@ class Settings(BaseSettings):
     web_search_enabled: bool = False
 
     # Private, single-owner deployment. Never reuse the cloud provider key.
+    private_accounts_enabled: bool = False
     deployment_origin: str | None = None
     deployment_token: SecretStr | None = None
     deployment_requests_per_minute: int = Field(default=12, ge=1, le=120)

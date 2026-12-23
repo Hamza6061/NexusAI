@@ -258,13 +258,16 @@ def chat_capabilities(request: Request) -> dict[str, bool]:
 
     settings = cast(Settings, request.app.state.settings)
 
-    return {
+    capabilities = {
         "general": True,
         "cloud_streaming": settings.cloud_enabled,
         "documents": True,
         "web": settings.web_search_enabled,
         "combined": settings.web_search_enabled,
     }
+    if settings.environment == "production" and settings.private_accounts_enabled:
+        capabilities["private_accounts"] = True
+    return capabilities
 
 
 @router.post("/chat", response_model=ChatResponse)

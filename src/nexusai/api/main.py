@@ -12,6 +12,7 @@ from nexusai.api.dependencies import RagRuntime
 from nexusai.api.error_handlers import register_exception_handlers
 from nexusai.api.middleware import RequestTracingMiddleware
 from nexusai.api.private_deployment import PrivateDeploymentMiddleware
+from nexusai.api.routes.accounts import router as accounts_router
 from nexusai.api.routes.assistant import router as assistant_router
 from nexusai.api.routes.health import router as health_router
 from nexusai.api.routes.intelligence import router as intelligence_router
@@ -74,5 +75,7 @@ def create_app(
     app.include_router(assistant_router)
     app.include_router(vision_router)
     app.include_router(workspace_router)
+    if config.environment == "production" and config.private_accounts_enabled:
+        app.include_router(accounts_router)
 
     return app
