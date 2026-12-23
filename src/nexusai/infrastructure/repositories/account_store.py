@@ -1,16 +1,19 @@
 """Persistent, private account identities and revocable sessions."""
 
+import json
 import os
 import re
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from pathlib import Path
 from secrets import token_urlsafe
-from typing import Final
+from typing import Final, Literal
 from uuid import uuid4
+
+from nexusai.core.account_policy import AccountQuotas
 
 COOKIE_NAME: Final = "__Host-nexusai-account"
 SESSION_SECONDS: Final = 8 * 60 * 60
@@ -23,6 +26,9 @@ class Account:
     id: str
     email: str
     created_at: int
+    role: Literal["user", "admin"] = "user"
+    status: Literal["active", "suspended", "deleting"] = "active"
+    quotas: AccountQuotas = field(default_factory=AccountQuotas)
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,8 +47,74 @@ def session_digest(token: str | None) -> str | None:
     return sha256(token.encode("ascii")).hexdigest()
 
 
+class AdministrationConflict(Exception):
+    """The requested account change is not permitted."""
+
+
+class AccountMissing(Exception):
+    """The target account does not exist."""
+
+
+ACCOUNT_FIELDS = (
+    "a.id,a.email,a.created_at,"
+    "COALESCE(c.role,'user') AS role, COALESCE(c.status,'active') AS status,"
+    "COALESCE(c.quotas,'{}') AS quotas"
+)
+ACCOUNT_FROM = " FROM accounts a LEFT JOIN account_controls c ON c.account_id=a.id "
+ACCOUNT_SELECT = "SELECT " + ACCOUNT_FIELDS + ACCOUNT_FROM
+
+
 def _account(row: sqlite3.Row) -> Account:
-    return Account(str(row["id"]), str(row["email"]), int(row["created_at"]))
+    role = row["role"]
+    status = row["status"]
+    if role not in ("user", "admin") or status not in (
+        "active",
+        "suspended",
+        "deleting",
+    ):
+        raise AdministrationConflict("Invalid stored account policy.")
+    return Account(
+        str(row["id"]),
+        str(row["email"]),
+        int(row["created_at"]),
+        role,
+        status,
+        AccountQuotas.model_validate_json(row["quotas"]),
+    )
+
+
+def _find(db: sqlite3.Connection, identifier: str) -> Account:
+    row = db.execute(ACCOUNT_SELECT + "WHERE a.id=?", (identifier,)).fetchone()
+    if row is None:
+        raise AccountMissing()
+    return _account(row)
+
+
+def _record(
+    db: sqlite3.Connection,
+    actor: str,
+    target: str,
+    action: str,
+    now: int,
+    detail: dict[str, object] | None = None,
+) -> None:
+    db.execute(
+        "INSERT INTO administration_audit(actor_id,target_id,action,created_at,detail) "
+        "VALUES(?,?,?,?,?)",
+        (actor, target, action, now, json.dumps(detail or {}, separators=(",", ":"))),
+    )
+
+
+def _write_policy(db: sqlite3.Connection, account: Account) -> None:
+    db.execute(
+        """
+        INSERT INTO account_controls(account_id,role,status,quotas)
+        VALUES(?,?,?,?)
+        ON CONFLICT(account_id) DO UPDATE SET
+            role=excluded.role,status=excluded.status,quotas=excluded.quotas
+        """,
+        (account.id, account.role, account.status, account.quotas.model_dump_json()),
+    )
 
 
 class SQLiteAccountStore:
@@ -76,6 +148,20 @@ class SQLiteAccountStore:
                     ON account_sessions(expires_at);
                 CREATE INDEX IF NOT EXISTS account_sessions_owner
                     ON account_sessions(account_id);
+                CREATE TABLE IF NOT EXISTS account_controls (
+                    account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+                    role TEXT NOT NULL CHECK(role IN ('user','admin')),
+                    status TEXT NOT NULL CHECK(status IN ('active','suspended','deleting')),
+                    quotas TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS administration_audit (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    actor_id TEXT NOT NULL,
+                    target_id TEXT NOT NULL,
+                    action TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    detail TEXT NOT NULL
+                );
                 """
             )
 
@@ -107,7 +193,11 @@ class SQLiteAccountStore:
     def credentials(self, email: str) -> Credential | None:
         with self._connect() as db:
             row = db.execute(
-                "SELECT id,email,created_at,password_hash FROM accounts WHERE email=?",
+                "SELECT "
+                + ACCOUNT_FIELDS
+                + ",a.password_hash"
+                + ACCOUNT_FROM
+                + "WHERE a.email=?",
                 (email,),
             ).fetchone()
         return Credential(_account(row), str(row["password_hash"])) if row else None
@@ -118,6 +208,14 @@ class SQLiteAccountStore:
         digest = sha256(token.encode("ascii")).hexdigest()
         previous_digest = session_digest(previous)
         with self._connect() as db:
+            # Serialize with administrative suspension and revocation.
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                account = _find(db, account_id)
+            except AccountMissing:
+                raise AccountUnavailable() from None
+            if account.status != "active":
+                raise AccountUnavailable()
             # Each account has at most one current session; rotate on login.
             db.execute(
                 "DELETE FROM account_sessions WHERE expires_at <= ? OR account_id = ? OR digest = ?",
@@ -135,11 +233,9 @@ class SQLiteAccountStore:
             return None
         with self._connect() as db:
             row = db.execute(
-                """
-                SELECT a.id,a.email,a.created_at FROM account_sessions AS s
-                JOIN accounts AS a ON a.id=s.account_id
-                WHERE s.digest=? AND s.expires_at>?
-                """,
+                ACCOUNT_SELECT + "JOIN account_sessions s ON s.account_id=a.id "
+                "WHERE s.digest=? AND s.expires_at>? "
+                "AND COALESCE(c.status,'active')='active'",
                 (digest, now),
             ).fetchone()
         return _account(row) if row else None
@@ -149,3 +245,108 @@ class SQLiteAccountStore:
         if digest is not None:
             with self._connect() as db:
                 db.execute("DELETE FROM account_sessions WHERE digest=?", (digest,))
+
+    def list_accounts(self) -> list[Account]:
+        with self._connect() as db:
+            rows = db.execute(ACCOUNT_SELECT + "ORDER BY a.created_at,a.id").fetchall()
+        return [_account(row) for row in rows]
+
+    def get_account(self, identifier: str) -> Account:
+        with self._connect() as db:
+            return _find(db, identifier)
+
+    def manage_account(
+        self,
+        actor: str,
+        target: str,
+        action: Literal["suspend", "activate", "revoke_sessions", "set_quotas"],
+        now: int,
+        quotas: AccountQuotas | None = None,
+    ) -> Account:
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            operator = _find(db, actor)
+            account = _find(db, target)
+            if (
+                operator.role != "admin"
+                or operator.status != "active"
+                or account.role != "user"
+                or account.status == "deleting"
+            ):
+                raise AdministrationConflict()
+            details: dict[str, object] = {}
+            if action == "suspend":
+                account = replace(account, status="suspended")
+            elif action == "activate":
+                account = replace(account, status="active")
+            elif action == "set_quotas" and quotas is not None:
+                account = replace(account, quotas=quotas)
+                details = {"quotas": quotas.overrides()}
+            elif action != "revoke_sessions":
+                raise AdministrationConflict()
+            _write_policy(db, account)
+            if action in ("suspend", "revoke_sessions"):
+                db.execute("DELETE FROM account_sessions WHERE account_id=?", (target,))
+            _record(db, actor, target, action, now, details)
+            return account
+
+    def audit(self, *, before: int | None = None) -> list[dict[str, object]]:
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT id,actor_id,target_id,action,created_at,detail "
+                "FROM administration_audit WHERE (? IS NULL OR id<?) "
+                "ORDER BY id DESC LIMIT 100",
+                (before, before),
+            ).fetchall()
+        return [
+            {
+                "id": int(row["id"]),
+                "actor_id": str(row["actor_id"]),
+                "target_id": str(row["target_id"]),
+                "action": str(row["action"]),
+                "created_at": int(row["created_at"]),
+                "detail": json.loads(row["detail"]),
+            }
+            for row in rows
+        ]
+
+    def operator_role(
+        self, target: str, role: Literal["user", "admin"], now: int
+    ) -> Account:
+        """Offline only; caller must hold the maintenance lock."""
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            account = _find(db, target)
+            if account.status != "active":
+                raise AdministrationConflict()
+            account = replace(account, role=role)
+            _write_policy(db, account)
+            db.execute("DELETE FROM account_sessions WHERE account_id=?", (target,))
+            _record(db, "local-operator", target, "set_role", now, {"role": role})
+            return account
+
+    def begin_deletion(self, target: str, now: int) -> None:
+        """Persist the irreversible deleting state before removing the files."""
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            account = _find(db, target)
+            if account.role != "user" or account.status not in (
+                "suspended",
+                "deleting",
+            ):
+                raise AdministrationConflict()
+            if account.status != "deleting":
+                _write_policy(db, replace(account, status="deleting"))
+                db.execute("DELETE FROM account_sessions WHERE account_id=?", (target,))
+                _record(db, "local-operator", target, "delete_started", now)
+
+    def finish_deletion(self, target: str, now: int) -> None:
+        """Remove user identity and credentials after the tenant files are gone."""
+        with self._connect() as db:
+            db.execute("PRAGMA secure_delete=ON")
+            db.execute("BEGIN IMMEDIATE")
+            account = _find(db, target)
+            if account.status != "deleting" or account.role != "user":
+                raise AdministrationConflict()
+            db.execute("DELETE FROM accounts WHERE id=?", (target,))
+            _record(db, "local-operator", target, "delete_completed", now)

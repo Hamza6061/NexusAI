@@ -31,6 +31,7 @@ const workspace = NexusWorkspace.createClient({
         $("usage-values").replaceChildren();
         $("usage-note").textContent = "";
         $("usage-panel").hidden = true;
+        $("admin-link").hidden = true;
         clearImage();
     }
 });
@@ -901,6 +902,9 @@ async function initializeWorkspace() {
             $("server-memory").disabled = true;
             $("server-memory-label").textContent = "Save chats to your account";
             $("account-link").hidden = false;
+            workspace.request("/api/v1/admin/context").then(response => {
+                if (!workspace.closed && response.ok) $("admin-link").hidden = false;
+            }).catch(() => {});
             if (typeof BroadcastChannel !== "undefined") {
                 const channel = new BroadcastChannel("nexusai-workspace-session");
                 channel.onmessage = () => workspace.invalidate();

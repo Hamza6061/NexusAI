@@ -56,6 +56,10 @@ BOOTSTRAP_ROUTES = {
     ("GET", "/markdown.js"),
     ("GET", "/chat-stream.js"),
     ("GET", "/api/v1/workspace/context"),
+    ("GET", "/admin"),
+    ("GET", "/admin.css"),
+    ("GET", "/admin.js"),
+    ("GET", "/api/v1/admin/context"),
 }
 
 
@@ -168,6 +172,7 @@ class TenantWorkspaceMiddleware:
 
         root = self.settings.data_dir / "tenants" / account.id
         state["workspace_context"] = WorkspaceContext(account.id, root)
+        state["workspace_account"] = account
         if not self.settings.usage_limits_enabled:
             await self.app(scope, receive, send)
             return
@@ -175,7 +180,7 @@ class TenantWorkspaceMiddleware:
         ledger = SQLiteUsageLedger(
             self.settings.data_dir / "usage" / "usage.sqlite3",
             account.id,
-            self.settings,
+            account.quotas.effective(self.settings),
         )
         state["usage_ledger"] = ledger
         if route in METERED_OPERATIONS:

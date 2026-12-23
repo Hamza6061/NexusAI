@@ -359,3 +359,28 @@ class SQLiteUsageLedger:
                 "account_budget_microusd": config.usage_account_budget_microusd,
             },
         }
+
+    def deployment_summary(self) -> dict[str, object]:
+        """Global aggregates, including retired account reservations."""
+        day, month = self._periods()
+        with self._connect() as db:
+            db.execute("BEGIN")
+            counts = db.execute(
+                "SELECT COALESCE(SUM(requests),0), COALESCE(SUM(deep_research),0) "
+                "FROM account_requests WHERE period=?",
+                (month,),
+            ).fetchone()
+            cloud = db.execute(
+                "SELECT COUNT(*), COALESCE(SUM(input_tokens),0), "
+                "COALESCE(SUM(output_tokens),0), COALESCE(SUM(web_calls),0), "
+                "COALESCE(SUM(accounted_tokens),0), COALESCE(SUM(estimated_microusd),0), "
+                "COUNT(*)-COUNT(input_tokens) FROM cloud_attempts WHERE month=?",
+                (month,),
+            ).fetchone()
+        totals = UsageTotals(*(int(value) for value in (*counts, *cloud)))
+        return {
+            "day_utc": day,
+            "month_utc": month,
+            "monthly": asdict(totals),
+            "global_budget_microusd": self.settings.usage_global_budget_microusd,
+        }

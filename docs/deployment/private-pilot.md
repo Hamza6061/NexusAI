@@ -215,3 +215,126 @@ No additional search is triggered merely to account for usage. Maintain
 provider-side spending controls and alerts and review actual invoices. Keep
 public registration disabled and verify quotas, TLS, persistence and isolation
 on the actual host before expanding access.
+
+## Private administration (43)
+
+Keep the production owner gate, isolated account workspaces and durable usage
+controls configured. Opt in with:
+
+```dotenv
+NEXUSAI_ADMINISTRATION_ENABLED=true
+```
+
+The switch requires `NEXUSAI_USAGE_LIMITS_ENABLED=true`, which in turn
+requires the production account/tenant configuration. Existing accounts retain
+their IDs, data, passwords and sessions; the additive account database schema
+defaults them to active users. Registration never grants administrative
+privileges. The email identifier is still unverified.
+
+### First administrator
+
+1. Start the private deployment with its normal ASGI lifespan enabled and
+   visit the configured HTTPS origin. Register a private account, sign in,
+   then stop the server gracefully.
+2. In the deployment's Python environment, using the **same configuration
+   and data directory** as the server, run:
+
+   ```sh
+   python -m nexusai.admin list
+   python -m nexusai.admin promote ACCOUNT_ID
+   ```
+
+   Replace `ACCOUNT_ID` with the exact 32-character ID corresponding to the
+   intended account. The role change revokes its current sessions.
+3. Restart the private server with the same settings. Sign in again and open
+   **Administration** from the workspace or visit `/admin` on the private
+   HTTPS origin.
+
+No web endpoint can grant or revoke an administrator role. A local operator
+can use `python -m nexusai.admin demote ACCOUNT_ID` with the server stopped.
+The distinction matters: HTTP Basic owner access alone does not authorize
+administrative APIs. The administrator must additionally hold a valid account
+session and the server-established administrator role. API requests other
+than bootstrap require the matching `X-NexusAI-Workspace` binding.
+Administrators cannot suspend, revoke, or alter the quotas of another
+administrator (or themselves) in the dashboard.
+
+### Dashboard and account controls
+
+The dashboard shows account identifiers, roles, statuses, creation times,
+current-month global usage, each selected account's usage and the latest
+administrative events. It does not expose prompts, uploaded documents,
+password hashes, session cookies, API keys or other accounts' conversation data.
+Only active administrators can use these routes/assets.
+
+Suspension revokes all account sessions and prevents subsequent logins and
+workspace requests. Activation allows new login but does not restore revoked
+sessions. Revocation alone permits a new sign-in. Account quota overrides
+apply from the next admitted request, including cloud calls and displayed
+allowances. They can reduce any of the nine request/research/cloud/token/cost
+allowances but cannot increase deployment defaults. Blank fields inherit
+defaults; lower server defaults clamp previously stored overrides. Global
+spending controls and owner limits are unchanged, and cost estimates are
+not guaranteed billing caps.
+
+Suspension applies to an account, not a verified person: the owner-gated
+registration endpoint still permits creation of other private test accounts.
+Do not distribute the owner credential to untrusted users.
+
+Suspension/revocation do not retroactively cancel work already admitted,
+erase data already delivered to another tab or undo cloud costs. Existing
+in-flight work retains its admission context and prior quota snapshot.
+The private dashboard revalidates the session and clears its visible data
+when it detects an identity change. Administrative events record actor and
+target IDs, action, UTC time and quota/role details in the accounts database.
+Events are written in the same transaction as the control change and can
+be paged back 100 at a time. The log is not tamper-proof against OS/database
+administrators and is not an external security monitoring service.
+
+### Offline account deletion
+
+**Deletion is irreversible.** Export or back up anything you intend to
+retain before proceeding. Do not use this command with real user data
+until storage and backup policies are approved.
+
+1. In the dashboard suspend the intended **user** account.
+2. Stop all private server processes gracefully. Do not disable ASGI
+   lifespan, bypass the service lock, or use an older server binary with the
+   same volume.
+3. With the same settings, confirm the target using:
+
+   ```sh
+   python -m nexusai.admin list
+   python -m nexusai.admin delete ACCOUNT_ID --confirm ACCOUNT_ID
+   ```
+
+   Both IDs must be identical and canonical. Administrators cannot be deleted
+   directly; a local operator must first demote the account, then suspend it.
+
+Private account ASGI lifespans hold a shared advisory filesystem lock; the
+maintenance CLI requires the exclusive lock and refuses to run when a
+cooperating private server is active. Keep the lock file and all databases
+on the same private local volume with filesystem locking support (macOS/Linux).
+This is not a distributed lock and the deployment remains single-worker.
+The operator is responsible for stopping any other scripts and non-cooperating
+processes using the data directory.
+
+The deletion procedure first persists a non-login, non-reactivatable
+`deleting` state, then removes the validated tenant directory only, and
+finally removes the account identity, credential row, controls and sessions.
+If file removal fails, the account stays blocked and the same command can be
+retried offline. Symlinked tenant roots or account paths are rejected. Other
+tenants' files are untouched. The central usage ledger and audit events retain
+the deleted account's random ID for accounting; registering the same email
+later creates a new ID. This is logical deletion, not assured physical erasure
+from storage media, SQLite history, old backups, browser copies or providers.
+Define a retention and erasure policy before public use.
+
+### Remaining public release gates
+
+The account administration panel is intentionally a private pilot, not a
+public signup or customer billing system. Email verification, password
+recovery, real identity lifecycle, distributed infrastructure, external
+monitoring, cost/abuse policy and hosted end-to-end security review remain
+release gates. Keep the existing owner credential, HTTPS and single-worker
+constraints.

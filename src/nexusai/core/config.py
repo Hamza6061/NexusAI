@@ -52,6 +52,7 @@ class Settings(BaseSettings):
     tenant_workspaces_enabled: bool = False
     # Optional durable account usage controls (private tenant mode only).
     usage_limits_enabled: bool = False
+    administration_enabled: bool = False
     usage_requests_per_day: int = Field(default=50, ge=1, le=50_000)
     usage_requests_per_month: int = Field(default=500, ge=1, le=1_000_000)
     usage_research_per_day: int = Field(default=3, ge=1, le=10_000)
@@ -128,6 +129,10 @@ class Settings(BaseSettings):
             self.environment != "production" or not self.private_accounts_enabled
         ):
             raise ValueError("Tenant workspaces require production private accounts.")
+        if self.administration_enabled and not self.usage_limits_enabled:
+            raise ValueError(
+                "Administration requires isolated workspaces and usage limits."
+            )
         if self.usage_limits_enabled:
             if not self.tenant_workspaces_enabled:
                 raise ValueError("Usage limits require isolated tenant workspaces.")

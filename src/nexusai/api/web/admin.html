@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>NexusAI — Administration</title>
+<link rel="stylesheet" href="/admin.css">
+<script src="/workspace-session.js" defer></script>
+<script src="/admin.js" defer></script>
+</head>
+<body>
+<header class="topbar">
+    <a class="brand" href="/"><span class="mark">N</span><span>NexusAI</span></a>
+    <nav><a href="/">Workspace</a><a href="/accounts">Account</a></nav>
+</header>
+<main>
+    <div class="heading">
+        <div><h1>Administration</h1><p>Private account management and deployment usage.</p></div>
+        <button id="refresh" type="button" disabled>Refresh</button>
+    </div>
+    <p id="status" role="status" aria-live="polite">Verifying administrator session…</p>
+    <div id="dashboard" hidden>
+        <section class="metrics" aria-label="Deployment overview">
+            <div><span>Active accounts</span><strong id="active-count">—</strong></div>
+            <div><span>Suspended / deleting</span><strong id="suspended-count">—</strong></div>
+            <div><span>Cloud attempts this month</span><strong id="cloud-count">—</strong></div>
+            <div><span>Estimated monthly spend</span><strong id="global-cost">—</strong></div>
+        </section>
+        <p class="subtle" id="usage-note"></p>
+        <section class="panel">
+            <h2>Accounts</h2>
+            <div class="table-scroll">
+                <table><thead><tr><th>Email</th><th>Role</th><th>Status</th><th>Created</th><th></th></tr></thead>
+                <tbody id="accounts"></tbody></table>
+            </div>
+        </section>
+        <section class="panel" id="account-detail" hidden>
+            <div class="heading"><div><h2 id="selected-email"></h2><p id="selected-id" class="identifier"></p></div><span id="selected-status"></span></div>
+            <dl id="account-usage" class="detail-metrics"></dl>
+            <div id="actions" hidden>
+                <div class="buttons">
+                    <button id="activate" type="button">Activate</button>
+                    <button id="suspend" type="button" class="danger">Suspend</button>
+                    <button id="revoke" type="button">Revoke sessions</button>
+                </div>
+                <h3>Account allowances</h3>
+                <p class="subtle">Leave a field blank to use the deployment default. Overrides can reduce, not raise, these limits.</p>
+                <form id="quota-form">
+                    <div id="quota-fields" class="quota-grid"></div>
+                    <button class="primary" type="submit">Save allowances</button>
+                </form>
+                <p class="subtle">To delete an account, suspend it, stop the deployment and use the local maintenance command. Administrator roles are also managed locally.</p>
+            </div>
+        </section>
+        <section class="panel">
+            <h2>Audit log</h2>
+            <p class="subtle">Recent administrative actions. Identifiers are retained without credentials or content.</p>
+            <div class="table-scroll">
+                <table><thead><tr><th>Time</th><th>Action</th><th>Actor</th><th>Target</th><th>Details</th></tr></thead><tbody id="audit"></tbody></table>
+            </div>
+            <button id="older" type="button" hidden>Load older events</button>
+        </section>
+    </div>
+</main>
+</body>
+</html>

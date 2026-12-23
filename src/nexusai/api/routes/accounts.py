@@ -95,9 +95,12 @@ def login(
     if not verify_password(password, credential.password_hash):
         raise HTTPException(status_code=401)
 
-    token = store.start_session(
-        credential.account.id, request.cookies.get(COOKIE_NAME), int(time())
-    )
+    try:
+        token = store.start_session(
+            credential.account.id, request.cookies.get(COOKIE_NAME), int(time())
+        )
+    except AccountUnavailable:
+        raise HTTPException(status_code=401) from None
     response.set_cookie(
         key=COOKIE_NAME,
         value=token,

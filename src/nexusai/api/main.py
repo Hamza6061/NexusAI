@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -14,6 +14,7 @@ from nexusai.api.error_handlers import register_exception_handlers
 from nexusai.api.middleware import RequestTracingMiddleware
 from nexusai.api.private_deployment import PrivateDeploymentMiddleware
 from nexusai.api.routes.accounts import router as accounts_router
+from nexusai.api.routes.admin import router as admin_router
 from nexusai.api.routes.assistant import router as assistant_router
 from nexusai.api.routes.health import router as health_router
 from nexusai.api.routes.intelligence import router as intelligence_router
@@ -24,6 +25,7 @@ from nexusai.api.routes.workspace import router as workspace_router
 from nexusai.api.tenant_workspace import TenantWorkspaceMiddleware
 from nexusai.core.config import Settings, get_settings
 from nexusai.core.logging import configure_logging
+from nexusai.core.maintenance import maintenance_lock
 
 if TYPE_CHECKING:
     from nexusai.application.services.rag import RagService
@@ -49,10 +51,16 @@ def create_app(
             config.app_version,
         )
 
-        try:
-            yield
-        finally:
-            logger.info("%s shutting down", config.app_name)
+        guard = (
+            maintenance_lock(config.data_dir, exclusive=False)
+            if config.environment == "production" and config.private_accounts_enabled
+            else nullcontext()
+        )
+        with guard:
+            try:
+                yield
+            finally:
+                logger.info("%s shutting down", config.app_name)
 
     app = FastAPI(
         title=config.app_name,
@@ -87,5 +95,7 @@ def create_app(
     app.include_router(usage_router)
     if config.environment == "production" and config.private_accounts_enabled:
         app.include_router(accounts_router)
+    if config.administration_enabled:
+        app.include_router(admin_router)
 
     return app
