@@ -16,6 +16,10 @@
     <button id="new-chat" class="primary">+ New conversation</button>
     <h3>Conversations</h3>
     <div id="history"></div>
+    <div class="toolbar">
+        <button id="rename-chat">Rename</button>
+        <button id="delete-chat">Delete</button>
+    </div>
     <h3>Knowledge library</h3>
     <label class="upload">
         + Add PDF or TXT
@@ -27,6 +31,7 @@
     <p id="library-status" class="muted"></p>
     <div class="sidebar-bottom">
         <label><input type="checkbox" id="remember"> Save chats on this device</label>
+        <label><input type="checkbox" id="server-memory"> Enable local server memory</label>
         <button id="clear">Clear chat history</button>
     </div>
 </aside>

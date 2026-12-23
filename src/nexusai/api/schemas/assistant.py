@@ -13,6 +13,7 @@ from nexusai.api.schemas.intelligence import (
 class ChatRequest(QuestionRequest):
     mode: Literal["general", "documents", "web", "combined"] = "general"
     auto_search: bool = False
+    conversation_id: UUID | None = None
 
 
 class ChatCitationResponse(AttributeResponse):

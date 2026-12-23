@@ -5,18 +5,28 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import suppress
 from typing import cast
+from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
+from nexusai.api.conversation_memory import (
+    ConversationDetailResponse,
+    ConversationSummaryResponse,
+    ConversationTitle,
+    conversation_context,
+    conversation_detail,
+    memory_access,
+)
 from nexusai.api.dependencies import get_rag_service
 from nexusai.api.error_handlers import get_error_status
 from nexusai.api.routes.streaming import _encode_event
 from nexusai.api.schemas.assistant import ChatRequest, ChatResponse
 from nexusai.application.services.assistant import AssistantService
 from nexusai.core.config import Settings
-from nexusai.core.exceptions import NexusAIError
+from nexusai.core.exceptions import ConversationConflictError, NexusAIError
+from nexusai.infrastructure.repositories.conversation_store import MAX_TURNS, StoredTurn
 from nexusai.infrastructure.search.searxng import SearxngSearchProvider
 
 router = APIRouter(prefix="/api/v1", tags=["Universal Assistant"])
@@ -49,14 +59,16 @@ def _check_local_request(request: Request) -> None:
         raise HTTPException(status_code=403)
 
 
-def _answer(
+def _answer_once(
     request: Request,
     payload: ChatRequest,
+    *,
+    history: tuple[dict[str, str], ...] = (),
 ) -> ChatResponse:
 
     settings = cast(Settings, request.app.state.settings)
 
-    cloud_settings = cast(Settings, request.app.state.settings)
+    cloud_settings = settings
 
     if payload.auto_search and (
         payload.mode != "general"
@@ -75,7 +87,7 @@ def _answer(
     ):
         from nexusai.api.cloud_chat import answer_cloud
 
-        return answer_cloud(payload, cloud_settings.cloud_model)
+        return answer_cloud(payload, cloud_settings.cloud_model, history=history)
 
     service = AssistantService(
         rag=get_rag_service(request),
@@ -91,6 +103,108 @@ def _answer(
     )
 
     return ChatResponse.model_validate(result)
+
+
+def _answer(request: Request, payload: ChatRequest) -> ChatResponse:
+    if payload.conversation_id is None:
+        return _answer_once(request, payload)
+
+    store, owner = memory_access(request)
+    identifier = str(payload.conversation_id)
+    conversation = store.get(owner, identifier)
+    if conversation.summary.revision >= MAX_TURNS:
+        raise ConversationConflictError()
+
+    settings = cast(Settings, request.app.state.settings)
+    cloud_context = (
+        settings.cloud_enabled
+        and payload.mode == "general"
+        and not payload.auto_search
+        and payload.document_id is None
+    )
+    history = conversation_context(conversation) if cloud_context else ()
+    result = _answer_once(request, payload, history=history)
+    store.append(
+        owner,
+        identifier,
+        conversation.summary.revision,
+        StoredTurn(
+            question=payload.question,
+            mode="auto" if payload.auto_search else payload.mode,
+            document_id=str(payload.document_id) if payload.document_id else None,
+            response_json=result.model_dump_json(),
+            cloud_context=cloud_context and result.answered,
+        ),
+    )
+    return result
+
+
+@router.post("/conversations", status_code=201)
+def create_conversation(
+    request: Request, payload: ConversationTitle, response: Response
+) -> ConversationSummaryResponse:
+    _check_local_request(request)
+    response.headers["Cache-Control"] = "no-store"
+    store, owner = memory_access(request)
+    return ConversationSummaryResponse.model_validate(
+        store.create(owner, payload.title)
+    )
+
+
+@router.get("/conversations")
+def list_conversations(
+    request: Request, response: Response
+) -> tuple[ConversationSummaryResponse, ...]:
+    _check_local_request(request)
+    response.headers["Cache-Control"] = "no-store"
+    store, owner = memory_access(request)
+    return tuple(
+        ConversationSummaryResponse.model_validate(item) for item in store.list(owner)
+    )
+
+
+@router.get("/conversations/{conversation_id}")
+def get_conversation(
+    request: Request, conversation_id: UUID, response: Response
+) -> ConversationDetailResponse:
+    _check_local_request(request)
+    response.headers["Cache-Control"] = "no-store"
+    store, owner = memory_access(request)
+    return conversation_detail(store.get(owner, str(conversation_id)))
+
+
+@router.patch("/conversations/{conversation_id}")
+def rename_conversation(
+    request: Request,
+    conversation_id: UUID,
+    payload: ConversationTitle,
+    response: Response,
+) -> dict[str, bool]:
+    _check_local_request(request)
+    response.headers["Cache-Control"] = "no-store"
+    store, owner = memory_access(request)
+    store.rename(owner, str(conversation_id), payload.title)
+    return {"renamed": True}
+
+
+@router.delete("/conversations/{conversation_id}")
+def delete_conversation(
+    request: Request, conversation_id: UUID, response: Response
+) -> dict[str, bool]:
+    _check_local_request(request)
+    response.headers["Cache-Control"] = "no-store"
+    store, owner = memory_access(request)
+    store.delete(owner, str(conversation_id))
+    return {"deleted": True}
+
+
+@router.delete("/conversations")
+def clear_conversations(request: Request, response: Response) -> dict[str, bool]:
+    _check_local_request(request)
+    response.headers["Cache-Control"] = "no-store"
+    store, owner = memory_access(request)
+    store.clear(owner)
+    return {"deleted": True}
 
 
 @router.get("/chat/capabilities")

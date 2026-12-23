@@ -2,6 +2,7 @@
 
 const $ = id => document.getElementById(id);
 const key = "nexusai-studio-chats-v1";
+const memoryKey = "nexusai-studio-memory-owner-v1";
 let chats = [];
 let active = null;
 let busy = false;
@@ -14,7 +15,7 @@ function element(tag, text, className) {
 }
 
 async function api(url, options = {}) {
-    const response = await fetch(url, options);
+    const response = await fetch(url, {...options, cache: "no-store"});
     const data = await response.json();
     if (!response.ok) {
         throw new Error(data.message || data.detail?.message || "Request failed: " + response.status);
@@ -27,6 +28,84 @@ function save() {
         try { localStorage.setItem(key, JSON.stringify(chats)); }
         catch { $("notice").textContent = "Unable to save chats locally."; }
     }
+}
+
+function memoryHeaders(create = false) {
+    let token = localStorage.getItem(memoryKey);
+    if (!token && create) {
+        token = crypto.randomUUID();
+        localStorage.setItem(memoryKey, token);
+    }
+    if (!token) throw new Error("Local memory key is unavailable.");
+    return {"X-NexusAI-Memory": token, "Content-Type": "application/json"};
+}
+
+async function ensureConversation(chat) {
+    const headers = memoryHeaders(true);
+    if (!chat.server_id) {
+        const summary = await api("/api/v1/conversations", {
+            method: "POST",
+            headers,
+            body: JSON.stringify({title: chat.title.slice(0, 100)})
+        });
+        chat.server_id = summary.id;
+        save();
+    }
+    return headers;
+}
+
+async function restoreConversations() {
+    if (!$("server-memory").checked || !localStorage.getItem(memoryKey)) return;
+    busy = true;
+    $("send").disabled = true;
+    $("new-chat").disabled = true;
+    try {
+        const headers = memoryHeaders();
+        const saved = await api("/api/v1/conversations", {headers});
+        for (const summary of saved) {
+            const existing = chats.find(chat => chat.server_id === summary.id);
+            if (existing) continue;
+            const detail = await api("/api/v1/conversations/" + summary.id, {headers});
+            const messages = [];
+            for (const turn of detail.turns) {
+                messages.push({
+                    role: "user", text: turn.question,
+                    mode: turn.mode, document_id: turn.document_id || ""
+                });
+                messages.push({
+                    role: "assistant", text: turn.response.answer,
+                    citations: turn.response.citations || [],
+                    web_results: turn.response.web_results || [],
+                    elapsed_ms: turn.response.elapsed_ms
+                });
+            }
+            chats.push({
+                id: crypto.randomUUID(), server_id: summary.id,
+                title: summary.title, messages
+            });
+        }
+        if (chats.length && (!current() || !current().messages.length)) {
+            active = chats.find(chat => chat.messages.length)?.id || chats[0].id;
+        }
+        save();
+    } catch (error) {
+        $("notice").textContent = "Saved memory could not be restored: " + error.message;
+    } finally {
+        busy = false;
+        $("send").disabled = false;
+        $("new-chat").disabled = false;
+        render();
+    }
+}
+
+async function deleteSavedMemory() {
+    if (localStorage.getItem(memoryKey)) {
+        await api("/api/v1/conversations", {
+            method: "DELETE", headers: memoryHeaders()
+        });
+    }
+    localStorage.removeItem(memoryKey);
+    for (const chat of chats) delete chat.server_id;
 }
 
 function current() {
@@ -67,7 +146,8 @@ async function loadLibrary() {
         const docs = Array.isArray(data) ? data : (data.documents || data.items || []);
         const previous = $("documents").value;
         $("documents").replaceChildren(new Option("All documents", ""));
-        for (const doc of docs) {
+        for (const record of docs) {
+            const doc = record.document || record;
             $("documents").append(
                 new Option(doc.filename, doc.document_id || doc.id)
             );
@@ -278,7 +358,7 @@ function updateNotice() {
     const mode = $("mode").value;
     $("notice").textContent = ["web", "combined", "auto"].includes(mode)
         ? "Web research sends your current question to external search engines. Avoid sensitive information."
-        : "Local inference. AI-generated answers may contain errors.";
+        : "General cloud chat may send saved conversation context to the AI provider. AI answers may contain errors.";
 }
 
 $("chat-form").onsubmit = async event => {
@@ -323,11 +403,18 @@ $("chat-form").onsubmit = async event => {
         if (documentId && ["documents", "combined"].includes(mode)) {
             payload.document_id = documentId;
         }
-        if (previous) payload.previous_question = previous.text;
+        if (previous && !["web", "auto", "combined"].includes(mode)) {
+            payload.previous_question = previous.text.slice(0, 400);
+        }
+        let headers = {"Content-Type": "application/json"};
+        if ($("server-memory").checked) {
+            headers = await ensureConversation(chat);
+            payload.conversation_id = chat.server_id;
+        }
 
         const result = await api("/api/v1/chat", {
             method: "POST",
-            headers: {"Content-Type": "application/json"},
+            headers,
             body: JSON.stringify(payload)
         });
 
@@ -378,15 +465,111 @@ $("files").onchange = async event => {
 $("mode").onchange = updateNotice;
 $("new-chat").onclick = newChat;
 $("toggle-sidebar").onclick = () => document.body.classList.toggle("hide-sidebar");
-$("remember").onchange = () => {
-    if ($("remember").checked) save();
-    else localStorage.removeItem(key);
-};
-$("clear").onclick = () => {
-    if (busy || !confirm("Clear conversation history? Documents will not be deleted.")) return;
-    chats = [];
+$("remember").onchange = async () => {
+    if (busy) {
+        $("remember").checked = !$("remember").checked;
+        return;
+    }
+    if ($("remember").checked) {
+        save();
+        return;
+    }
+    if ($("server-memory").checked) {
+        $("remember").checked = true;
+        $("notice").textContent = "Disable server memory before disabling saved chats.";
+        return;
+    }
     localStorage.removeItem(key);
-    newChat();
+};
+
+$("server-memory").onchange = async () => {
+    if (busy) {
+        $("server-memory").checked = !$("server-memory").checked;
+        return;
+    }
+    if ($("server-memory").checked) {
+        $("remember").checked = true;
+        try {
+            memoryHeaders(true);
+            save();
+            $("notice").textContent = "New successful turns will be saved locally on the server. Earlier chats are not uploaded.";
+        } catch (error) {
+            $("server-memory").checked = false;
+            $("notice").textContent = error.message;
+        }
+        return;
+    }
+    if (!confirm("Delete server conversation memory? Browser chat history will be kept.")) {
+        $("server-memory").checked = true;
+        return;
+    }
+    busy = true;
+    $("send").disabled = true;
+    $("server-memory").disabled = true;
+    try {
+        await deleteSavedMemory();
+        save();
+    } catch (error) {
+        $("server-memory").checked = true;
+        $("notice").textContent = error.message;
+    } finally {
+        busy = false;
+        $("server-memory").disabled = false;
+        $("send").disabled = false;
+        render();
+    }
+};
+
+$("rename-chat").onclick = async () => {
+    if (busy || !current()) return;
+    const chat = current();
+    const title = prompt("Conversation name:", chat.title)?.trim().slice(0, 100);
+    if (!title) return;
+    try {
+        if (chat.server_id) {
+            await api("/api/v1/conversations/" + chat.server_id, {
+                method: "PATCH", headers: memoryHeaders(),
+                body: JSON.stringify({title})
+            });
+        }
+        chat.title = title;
+        render();
+        save();
+    } catch (error) {
+        $("notice").textContent = error.message;
+    }
+};
+
+$("delete-chat").onclick = async () => {
+    if (busy || !current() || !confirm("Delete this conversation and its saved memory?")) return;
+    const chat = current();
+    try {
+        if (chat.server_id) {
+            await api("/api/v1/conversations/" + chat.server_id, {
+                method: "DELETE", headers: memoryHeaders()
+            });
+        }
+        chats = chats.filter(candidate => candidate.id !== chat.id);
+        active = chats[0]?.id || null;
+        if (active) render();
+        else newChat();
+        save();
+    } catch (error) {
+        $("notice").textContent = error.message;
+    }
+};
+
+$("clear").onclick = async () => {
+    if (busy || !confirm("Clear conversation history and stored memory? Documents will not be deleted.")) return;
+    try {
+        await deleteSavedMemory();
+        $("server-memory").checked = false;
+        localStorage.removeItem(key);
+        chats = [];
+        newChat();
+    } catch (error) {
+        $("notice").textContent = error.message;
+    }
 };
 
 try {
@@ -394,6 +577,10 @@ try {
     if (stored) {
         chats = JSON.parse(stored);
         $("remember").checked = true;
+    }
+    if (localStorage.getItem(memoryKey)) {
+        $("remember").checked = true;
+        $("server-memory").checked = true;
     }
 } catch { chats = []; }
 
@@ -412,6 +599,7 @@ api("/health").then(() => {
 
 loadLibrary();
 updateNotice();
+restoreConversations();
 
 if (window.innerWidth < 760) {
     document.body.classList.add("hide-sidebar");

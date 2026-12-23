@@ -83,3 +83,26 @@ class ExternalSearchUnavailableError(NexusAIError):
 
     code = "external_search_unavailable"
     public_message = "External web search is unavailable."
+
+
+class MemoryAccessError(NexusAIError):
+    """Raised when local conversation memory is inaccessible."""
+
+    code = "memory_access_denied"
+    public_message = "Conversation memory is unavailable for this request."
+
+
+class ConversationNotFoundError(NexusAIError):
+    """Raised for missing or inaccessible conversations."""
+
+    code = "conversation_not_found"
+    public_message = "The requested conversation was not found."
+
+
+class ConversationConflictError(NexusAIError):
+    """Raised for concurrent updates or configured conversation limits."""
+
+    code = "conversation_conflict"
+    public_message = (
+        "Conversation changed or reached a limit. Refresh or start a new conversation."
+    )

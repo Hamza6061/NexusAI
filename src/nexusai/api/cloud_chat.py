@@ -18,6 +18,8 @@ SYSTEM_PROMPT = (
 def answer_cloud(
     payload: ChatRequest,
     model_name: str,
+    *,
+    history: tuple[dict[str, str], ...] = (),
 ) -> ChatResponse:
     model = OpenAIResponsesModel(model=model_name)
 
@@ -29,7 +31,8 @@ def answer_cloud(
         prompt = json.dumps(
             {
                 "question": payload.question,
-                "previous_question": payload.previous_question,
+                "previous_question": None if history else payload.previous_question,
+                "conversation_history": history,
             },
             ensure_ascii=False,
         )

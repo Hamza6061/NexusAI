@@ -13,10 +13,13 @@ from nexusai.api.middleware import build_trace_headers
 from nexusai.api.schemas.errors import ErrorResponse
 from nexusai.core.exceptions import (
     ConfigurationError,
+    ConversationConflictError,
+    ConversationNotFoundError,
     DocumentNotFoundError,
     DocumentProcessingError,
     ExternalSearchUnavailableError,
     InvalidInputError,
+    MemoryAccessError,
     ModelUnavailableError,
     NexusAIError,
     RetrievalError,
@@ -29,6 +32,9 @@ logger = logging.getLogger(__name__)
 ERROR_STATUS_CODES: dict[type[NexusAIError], int] = {
     InvalidInputError: 400,
     DocumentNotFoundError: 404,
+    ConversationNotFoundError: 404,
+    ConversationConflictError: 409,
+    MemoryAccessError: 403,
     UnsupportedDocumentError: 415,
     DocumentProcessingError: 422,
     ModelUnavailableError: 503,
