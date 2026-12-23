@@ -177,6 +177,7 @@ async function restoreConversations() {
                     web_results: turn.response.web_results || [],
                     elapsed_ms: turn.response.elapsed_ms,
                     research_saved: turn.response.research_saved,
+                    routing: turn.response.routing,
                     agent_steps: turn.response.agent_steps || [],
                     agent_model_calls: turn.response.agent_model_calls || 0
                 });
@@ -393,6 +394,20 @@ function renderMessage(message) {
         node.append(details);
     }
 
+    if (message.routing) {
+        const routes = {
+            general_default: "General conversation · no specific tool or search request",
+            document_selection: "My documents · selected document scope",
+            document_intent: "My documents · document-related request",
+            web_intent: "Web research · public search or recent news request",
+            computation_intent: "AI agent · native calculation or statistics",
+            mcp_intent: "AI agent · MCP unit conversion"
+        };
+        const description = Object.hasOwn(routes, message.routing.reason)
+            ? routes[message.routing.reason] : "Intelligent routing";
+        node.append(element("p", "Routed to: " + description, "muted"));
+    }
+
     if (message.agent_model_calls > 0) {
         const steps = Array.isArray(message.agent_steps) ? message.agent_steps : [];
         const details = element("details", undefined, "agent-trace");
@@ -595,6 +610,7 @@ function updateNotice() {
         documents: "Document mode uses local retrieval. If cloud AI is enabled, selected excerpts go to the AI provider for answering, not to its search tools.",
         combined: "Combined research sends your current question to public web search. Selected document excerpts may go to the cloud AI provider separately, without web search tools. Avoid sensitive questions.",
         web: "Web research may send your question and recent web/automatic conversation turns to the AI provider and search engines. General-only and document history is excluded. Avoid sensitive information.",
+        smart: "Selects general chat, documents, public web search or read-only tools locally. A selected document takes priority. Public search requests may send your question and eligible web history to search providers. Avoid sensitive information. Use dedicated modes for combined or deep research.",
         auto: "Automatic web research may send your question and recent web/automatic conversation turns to the AI provider and search engines. General-only and document history is excluded. Avoid sensitive information.",
         research: "Deep research uses two public search passes (up to six search calls total) and a separate synthesis request. Saving is optional. Do not include sensitive information.",
         research_library: "Search saved research from the last 30 days using local semantic retrieval. Matching summaries go to the cloud model without web tools. No live refresh is performed.",
@@ -623,7 +639,7 @@ $("chat-form").onsubmit = async event => {
         return;
     }
     const saveResearch = mode === "research" && $("save-research").checked;
-    const documentId = ["documents", "combined"].includes(mode)
+    const documentId = ["documents", "combined", "smart"].includes(mode)
         ? $("documents").value : "";
 
     const previous = [...chat.messages].reverse().find(
@@ -670,10 +686,10 @@ $("chat-form").onsubmit = async event => {
             };
             if (mode === "auto") payload.auto_search = true;
 
-            if (documentId && ["documents", "combined"].includes(mode)) {
+            if (documentId && ["documents", "combined", "smart"].includes(mode)) {
                 payload.document_id = documentId;
             }
-            if (previous && !["web", "auto", "combined", "research", "research_library", "agent", "agent_native", "agent_mcp"].includes(mode)) {
+            if (previous && !["web", "auto", "combined", "research", "research_library", "agent", "agent_native", "agent_mcp", "smart"].includes(mode)) {
                 payload.previous_question = previous.text.slice(0, 400);
             }
             let headers = {"Content-Type": "application/json"};
@@ -721,6 +737,7 @@ $("chat-form").onsubmit = async event => {
             web_results: result.web_results || [],
             elapsed_ms: result.elapsed_ms,
             research_saved: result.research_saved,
+            routing: result.routing,
             agent_steps: result.agent_steps || [],
             agent_model_calls: result.agent_model_calls || 0
         });

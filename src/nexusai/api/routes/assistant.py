@@ -23,9 +23,10 @@ from nexusai.api.conversation_memory import (
 from nexusai.api.dependencies import get_rag_service
 from nexusai.api.error_handlers import get_error_status
 from nexusai.api.routes.streaming import _encode_event
-from nexusai.api.schemas.assistant import ChatRequest, ChatResponse
+from nexusai.api.schemas.assistant import ChatRequest, ChatResponse, RoutingResponse
 from nexusai.api.tenant_workspace import workspace_usage
 from nexusai.application.services.assistant import AssistantService
+from nexusai.application.services.intent_router import choose_route
 from nexusai.core.config import Settings
 from nexusai.core.exceptions import (
     ConversationConflictError,
@@ -80,6 +81,11 @@ def _answer_once(
     settings = cast(Settings, request.app.state.settings)
 
     cloud_settings = settings
+
+    if payload.mode == "smart":
+        from nexusai.core.exceptions import InvalidInputError
+
+        raise InvalidInputError("Smart routing must be resolved before dispatch.")
 
     if payload.auto_search and (
         payload.mode != "general"
@@ -168,8 +174,34 @@ def _answer_once(
 
 
 def _answer(request: Request, payload: ChatRequest) -> ChatResponse:
+    settings = cast(Settings, request.app.state.settings)
+    routing: RoutingResponse | None = None
+    if payload.mode == "smart":
+        from nexusai.core.exceptions import InvalidInputError
+
+        if payload.auto_search or payload.save_research:
+            raise InvalidInputError("Smart routing cannot use explicit research flags.")
+        decision = choose_route(
+            payload.question,
+            document_selected=(
+                payload.document_id is not None or payload.page_number is not None
+            ),
+            cloud_enabled=settings.cloud_enabled,
+            web_enabled=settings.web_search_enabled,
+            mcp_enabled=settings.mcp_enabled,
+        )
+        routing = RoutingResponse(mode=decision.mode, reason=decision.reason)
+        # Browser-supplied previous questions cannot establish routing intent or
+        # expand the selected capability's context.
+        payload = payload.model_copy(
+            update={"mode": decision.mode, "previous_question": None}
+        )
+
     if payload.conversation_id is None:
-        return _answer_once(request, payload)
+        result = _answer_once(request, payload)
+        if routing is not None:
+            result = result.model_copy(update={"routing": routing})
+        return result
 
     store, owner = memory_access(request)
     identifier = str(payload.conversation_id)
@@ -177,7 +209,6 @@ def _answer(request: Request, payload: ChatRequest) -> ChatResponse:
     if conversation.summary.revision >= MAX_TURNS:
         raise ConversationConflictError()
 
-    settings = cast(Settings, request.app.state.settings)
     search_context = payload.mode == "web" or payload.auto_search
     cloud_context = (
         settings.cloud_enabled
@@ -192,6 +223,8 @@ def _answer(request: Request, payload: ChatRequest) -> ChatResponse:
         else ()
     )
     result = _answer_once(request, payload, history=history)
+    if routing is not None:
+        result = result.model_copy(update={"routing": routing})
     store.append(
         owner,
         identifier,
@@ -283,6 +316,7 @@ def chat_capabilities(request: Request) -> dict[str, bool]:
 
     capabilities = {
         "general": True,
+        "smart": True,
         "cloud_streaming": settings.cloud_enabled,
         "agent": settings.cloud_enabled,
         "agent_native": settings.cloud_enabled,

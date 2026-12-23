@@ -8,6 +8,7 @@ from nexusai.api.schemas.intelligence import (
     GenerationResponse,
     QuestionRequest,
 )
+from nexusai.application.services.intent_router import RoutedMode, RoutingReason
 
 ChatMode = Literal[
     "general",
@@ -23,7 +24,7 @@ ChatMode = Literal[
 
 
 class ChatRequest(QuestionRequest):
-    mode: ChatMode = "general"
+    mode: ChatMode | Literal["smart"] = "general"
     save_research: bool = False
     auto_search: bool = False
     conversation_id: UUID | None = None
@@ -57,6 +58,11 @@ class AgentStepResponse(AttributeResponse):
     status: Literal["completed", "rejected"]
 
 
+class RoutingResponse(AttributeResponse):
+    mode: RoutedMode
+    reason: RoutingReason
+
+
 class ChatResponse(AttributeResponse):
     mode: ChatMode
     status: Literal[
@@ -75,3 +81,4 @@ class ChatResponse(AttributeResponse):
     research_saved: bool = False
     agent_steps: tuple[AgentStepResponse, ...] = ()
     agent_model_calls: int = 0
+    routing: RoutingResponse | None = None
