@@ -2,8 +2,10 @@
 
 from pathlib import Path
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request, Response
 from fastapi.responses import FileResponse
+
+from nexusai.api.tenant_workspace import workspace_context
 
 router = APIRouter(include_in_schema=False)
 
@@ -70,3 +72,24 @@ def chat_stream_script() -> FileResponse:
         media_type="application/javascript",
         headers=WORKSPACE_HEADERS,
     )
+
+
+@router.get("/workspace-session.js")
+def workspace_session_script() -> FileResponse:
+    return FileResponse(
+        WEB_DIRECTORY / "workspace-session.js",
+        media_type="application/javascript",
+        headers=WORKSPACE_HEADERS,
+    )
+
+
+@router.get("/api/v1/workspace/context")
+def workspace_identity(
+    request: Request, response: Response
+) -> dict[str, str | bool | None]:
+    response.headers["Cache-Control"] = "no-store"
+    context = workspace_context(request)
+    return {
+        "isolated": context is not None,
+        "account_id": context.account_id if context is not None else None,
+    }

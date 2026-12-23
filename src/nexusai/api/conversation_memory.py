@@ -8,6 +8,7 @@ from fastapi import Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from nexusai.api.schemas.assistant import ChatResponse
+from nexusai.api.tenant_workspace import workspace_context
 from nexusai.core.config import Settings
 from nexusai.core.exceptions import MemoryAccessError
 from nexusai.infrastructure.repositories.conversation_store import (
@@ -51,6 +52,14 @@ def memory_access(request: Request) -> tuple[SQLiteConversationStore, str]:
         getattr(request.state, "deployment_authenticated", False) is not True
     ):
         raise MemoryAccessError()
+
+    context = workspace_context(request)
+    if context is not None:
+        context.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        owner = sha256(context.account_id.encode()).hexdigest()
+        return SQLiteConversationStore(
+            context.data_dir / "database" / "conversations.sqlite3"
+        ), owner
 
     token = request.headers.get("X-NexusAI-Memory", "")
     if len(token) != 36:

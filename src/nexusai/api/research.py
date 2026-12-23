@@ -19,6 +19,7 @@ from nexusai.api.schemas.assistant import (
     ChatRequest,
     ChatResponse,
 )
+from nexusai.api.tenant_workspace import workspace_context
 from nexusai.application.services.assistant import (
     RESEARCH_ABSTENTION,
     RESEARCH_CITATIONS,
@@ -81,6 +82,14 @@ def research_access(request: Request) -> SQLiteResearchStore:
         getattr(request.state, "deployment_authenticated", False) is not True
     ):
         raise ResearchAccessError()
+    context = workspace_context(request)
+    if context is not None:
+        context.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        owner = sha256(context.account_id.encode()).hexdigest()
+        return SQLiteResearchStore(
+            context.data_dir / "database" / "research.sqlite3", owner
+        )
+
     token = request.headers.get("X-NexusAI-Research", "")
     if len(token) != 36:
         raise ResearchAccessError()

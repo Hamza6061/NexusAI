@@ -12,6 +12,7 @@ from secrets import token_urlsafe
 from typing import Final
 from uuid import uuid4
 
+COOKIE_NAME: Final = "__Host-nexusai-account"
 SESSION_SECONDS: Final = 8 * 60 * 60
 MAX_ACCOUNTS: Final = 100
 _TOKEN_PATTERN: Final = re.compile(r"[A-Za-z0-9_-]{43}")
@@ -45,7 +46,7 @@ def _account(row: sqlite3.Row) -> Account:
 
 
 class SQLiteAccountStore:
-    """One private database; never authenticates access to the shared RAG index."""
+    """Private identity database, separate from every workspace repository."""
 
     def __init__(self, path: Path) -> None:
         self.path = path

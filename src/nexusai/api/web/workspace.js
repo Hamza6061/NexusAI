@@ -13,6 +13,21 @@ let liveText = "";
 let liveFrame = null;
 let pendingImage = null;
 let pendingImageURL = null;
+const workspace = NexusWorkspace.createClient({
+    onInvalid() {
+        document.body.classList.add("initializing");
+        $("workspace-startup-status").textContent = "Workspace closed. Reload to sign in again.";
+        liveController?.abort();
+        chats = [];
+        active = null;
+        $("history").replaceChildren();
+        $("messages").replaceChildren();
+        $("documents").replaceChildren();
+        $("question").value = "";
+        $("files").value = "";
+        clearImage();
+    }
+});
 
 function element(tag, text, className) {
     const node = document.createElement(tag);
@@ -22,7 +37,7 @@ function element(tag, text, className) {
 }
 
 async function api(url, options = {}) {
-    const response = await fetch(url, {...options, cache: "no-store"});
+    const response = await workspace.request(url, options);
     const data = await response.json();
     if (!response.ok) {
         throw new Error(data.message || data.detail?.message || "Request failed: " + response.status);
@@ -31,6 +46,7 @@ async function api(url, options = {}) {
 }
 
 function save() {
+    if (workspace.isolated || workspace.closed) return;
     if ($("remember").checked) {
         try { localStorage.setItem(key, JSON.stringify(chats)); }
         catch { $("notice").textContent = "Unable to save chats locally."; }
@@ -38,6 +54,7 @@ function save() {
 }
 
 function memoryHeaders(create = false) {
+    if (workspace.isolated) return {"Content-Type": "application/json"};
     let token = localStorage.getItem(memoryKey);
     if (!token && create) {
         token = crypto.randomUUID();
@@ -48,6 +65,7 @@ function memoryHeaders(create = false) {
 }
 
 function researchHeaders(create = false) {
+    if (workspace.isolated) return {};
     let token = localStorage.getItem(researchKey);
     if (!token && create) {
         token = crypto.randomUUID();
@@ -72,7 +90,7 @@ async function ensureConversation(chat) {
 }
 
 async function restoreConversations() {
-    if (!$("server-memory").checked || !localStorage.getItem(memoryKey)) return;
+    if (!$("server-memory").checked || (!workspace.isolated && !localStorage.getItem(memoryKey))) return;
     busy = true;
     $("send").disabled = true;
     $("new-chat").disabled = true;
@@ -117,12 +135,12 @@ async function restoreConversations() {
 }
 
 async function deleteSavedMemory() {
-    if (localStorage.getItem(memoryKey)) {
+    if (workspace.isolated || localStorage.getItem(memoryKey)) {
         await api("/api/v1/conversations", {
             method: "DELETE", headers: memoryHeaders()
         });
     }
-    localStorage.removeItem(memoryKey);
+    if (!workspace.isolated) localStorage.removeItem(memoryKey);
     for (const chat of chats) delete chat.server_id;
 }
 
@@ -131,7 +149,7 @@ function current() {
 }
 
 function newChat() {
-    if (busy) return;
+    if (workspace.closed || busy) return;
     clearImage();
     updateNotice();
     const chat = {
@@ -329,6 +347,7 @@ function renderMessage(message) {
 }
 
 function render() {
+    if (workspace.closed) return;
     history();
     const container = $("messages");
     container.replaceChildren();
@@ -500,7 +519,9 @@ function updateNotice() {
     };
     $("save-research-label").hidden = mode !== "research";
     if (mode !== "research") $("save-research").checked = false;
-    $("notice").textContent = notices[mode] || notices.general;
+    $("notice").textContent = workspace.isolated && mode === "vision"
+        ? "Image pixels and your question go to the cloud model, without web tools. Image turns are not persisted in your account. Avoid sensitive images."
+        : notices[mode] || notices.general;
 }
 
 $("chat-form").onsubmit = async event => {
@@ -593,7 +614,7 @@ $("chat-form").onsubmit = async event => {
                 $("stop").hidden = false;
                 $("stop").disabled = false;
                 render();
-                const response = await fetch("/api/v1/chat/stream", {
+                const response = await workspace.request("/api/v1/chat/stream", {
                     ...options, cache: "no-store", signal: liveController.signal
                 });
                 result = await NexusStream.consume(response, updateDraft);
@@ -659,8 +680,8 @@ $("files").onchange = async event => {
 
 $("mode").onchange = updateNotice;
 $("clear-research").onclick = async () => {
-    if (busy || !confirm("Delete all saved research for this browser? Chat history is not affected.")) return;
-    if (!localStorage.getItem(researchKey)) {
+    if (busy || !confirm("Delete all saved research in this workspace? Chat history is not affected.")) return;
+    if (!workspace.isolated && !localStorage.getItem(researchKey)) {
         $("notice").textContent = "There is no saved research key on this device.";
         return;
     }
@@ -668,13 +689,13 @@ $("clear-research").onclick = async () => {
     $("send").disabled = true;
     $("clear-research").disabled = true;
     try {
-        const response = await fetch("/api/v1/research-library", {
+        const response = await workspace.request("/api/v1/research-library", {
             method: "DELETE",
             headers: researchHeaders(),
             cache: "no-store"
         });
         if (!response.ok) throw new Error("Unable to clear saved research.");
-        localStorage.removeItem(researchKey);
+        if (!workspace.isolated) localStorage.removeItem(researchKey);
         $("notice").textContent = "Saved research cleared.";
     } catch (error) {
         $("notice").textContent = error.message;
@@ -687,6 +708,7 @@ $("clear-research").onclick = async () => {
 $("new-chat").onclick = newChat;
 $("toggle-sidebar").onclick = () => document.body.classList.toggle("hide-sidebar");
 $("remember").onchange = async () => {
+    if (workspace.isolated || workspace.closed) return;
     if (busy) {
         $("remember").checked = !$("remember").checked;
         return;
@@ -704,6 +726,7 @@ $("remember").onchange = async () => {
 };
 
 $("server-memory").onchange = async () => {
+    if (workspace.isolated || workspace.closed) return;
     if (busy) {
         $("server-memory").checked = !$("server-memory").checked;
         return;
@@ -786,8 +809,10 @@ $("clear").onclick = async () => {
     if (busy || !confirm("Clear conversation history and stored memory? Documents will not be deleted.")) return;
     try {
         await deleteSavedMemory();
-        $("server-memory").checked = false;
-        localStorage.removeItem(key);
+        if (!workspace.isolated) {
+            $("server-memory").checked = false;
+            localStorage.removeItem(key);
+        }
         chats = [];
         newChat();
     } catch (error) {
@@ -795,40 +820,69 @@ $("clear").onclick = async () => {
     }
 };
 
-try {
-    const stored = localStorage.getItem(key);
-    if (stored) {
-        chats = JSON.parse(stored);
-        $("remember").checked = true;
-    }
-    if (localStorage.getItem(memoryKey)) {
-        $("remember").checked = true;
-        $("server-memory").checked = true;
-    }
-} catch { chats = []; }
+async function initializeWorkspace() {
+    try {
+        await workspace.initialize();
+        if (workspace.isolated) {
+            $("remember").checked = false;
+            $("remember-label").hidden = true;
+            $("server-memory").checked = true;
+            $("server-memory").disabled = true;
+            $("server-memory-label").textContent = "Save chats to your account";
+            $("account-link").hidden = false;
+            if (typeof BroadcastChannel !== "undefined") {
+                const channel = new BroadcastChannel("nexusai-workspace-session");
+                channel.onmessage = () => workspace.invalidate();
+            }
+            const verify = () => {
+                if (!workspace.closed && document.visibilityState === "visible") {
+                    workspace.verify().catch(() => {});
+                }
+            };
+            document.addEventListener("visibilitychange", verify);
+            window.addEventListener("pageshow", event => { if (event.persisted) verify(); });
+            setInterval(verify, 30000);
+        } else {
+            try {
+                const stored = localStorage.getItem(key);
+                if (stored) {
+                    chats = JSON.parse(stored);
+                    $("remember").checked = true;
+                }
+                if (localStorage.getItem(memoryKey)) {
+                    $("remember").checked = true;
+                    $("server-memory").checked = true;
+                }
+            } catch { chats = []; }
+        }
 
-if (chats.length) {
-    active = chats[0].id;
-    render();
-} else {
-    newChat();
+        if (chats.length) {
+            active = chats[0].id;
+            render();
+        } else {
+            newChat();
+        }
+
+        api("/health").then(() => {
+            $("health").textContent = workspace.isolated ? "Private workspace online" : "Local API online";
+        }).catch(() => {
+            $("health").textContent = "API unavailable";
+        });
+        api("/api/v1/chat/capabilities").then(capabilities => {
+            cloudStreaming = capabilities.cloud_streaming === true;
+            $("account-link").hidden = !workspace.isolated && capabilities.private_accounts !== true;
+        }).catch(() => { cloudStreaming = false; });
+
+        await loadLibrary();
+        await restoreConversations();
+        if (workspace.isolated) await workspace.verify();
+        if (workspace.closed) return;
+        updateNotice();
+        if (window.innerWidth < 760) document.body.classList.add("hide-sidebar");
+        document.body.classList.remove("initializing");
+    } catch {
+        workspace.invalidate();
+    }
 }
 
-api("/health").then(() => {
-    $("health").textContent = "Local API online";
-}).catch(() => {
-    $("health").textContent = "API unavailable";
-});
-
-api("/api/v1/chat/capabilities").then(capabilities => {
-    cloudStreaming = capabilities.cloud_streaming === true;
-    $("account-link").hidden = capabilities.private_accounts !== true;
-}).catch(() => { cloudStreaming = false; });
-
-loadLibrary();
-updateNotice();
-restoreConversations();
-
-if (window.innerWidth < 760) {
-    document.body.classList.add("hide-sidebar");
-}
+initializeWorkspace();

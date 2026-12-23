@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from fastapi import FastAPI
 
-from nexusai.api.dependencies import RagRuntime
+from nexusai.api.dependencies import RagRuntime, TenantRagRuntime
 from nexusai.api.error_handlers import register_exception_handlers
 from nexusai.api.middleware import RequestTracingMiddleware
 from nexusai.api.private_deployment import PrivateDeploymentMiddleware
@@ -19,6 +20,7 @@ from nexusai.api.routes.intelligence import router as intelligence_router
 from nexusai.api.routes.streaming import router as streaming_router
 from nexusai.api.routes.vision import router as vision_router
 from nexusai.api.routes.workspace import router as workspace_router
+from nexusai.api.tenant_workspace import TenantWorkspaceMiddleware
 from nexusai.core.config import Settings, get_settings
 from nexusai.core.logging import configure_logging
 
@@ -30,6 +32,7 @@ def create_app(
     settings: Settings | None = None,
     *,
     rag_factory: Callable[[], RagService] | None = None,
+    tenant_rag_factory: Callable[[Path], RagService] | None = None,
 ) -> FastAPI:
     """Create a configured NexusAI application."""
 
@@ -61,10 +64,15 @@ def create_app(
         openapi_url=None if config.environment == "production" else "/openapi.json",
     )
 
+    if config.tenant_workspaces_enabled and rag_factory is not None:
+        raise ValueError("A shared RAG factory cannot be used for tenant workspaces.")
     app.state.settings = config
     app.state.rag_runtime = RagRuntime(config, rag_factory)
+    app.state.tenant_rag_runtime = TenantRagRuntime(config, tenant_rag_factory)
 
     register_exception_handlers(app)
+    if config.tenant_workspaces_enabled:
+        app.add_middleware(TenantWorkspaceMiddleware, settings=config)
     if config.environment == "production":
         app.add_middleware(PrivateDeploymentMiddleware, settings=config)
     app.add_middleware(RequestTracingMiddleware)

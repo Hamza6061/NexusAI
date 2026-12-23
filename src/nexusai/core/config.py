@@ -4,10 +4,10 @@ import re
 from functools import lru_cache
 from importlib.metadata import version
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Self
 from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -49,6 +49,7 @@ class Settings(BaseSettings):
 
     # Private, single-owner deployment. Never reuse the cloud provider key.
     private_accounts_enabled: bool = False
+    tenant_workspaces_enabled: bool = False
     deployment_origin: str | None = None
     deployment_token: SecretStr | None = None
     deployment_requests_per_minute: int = Field(default=12, ge=1, le=120)
@@ -97,6 +98,14 @@ class Settings(BaseSettings):
         return value
 
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+
+    @model_validator(mode="after")
+    def validate_workspace_mode(self) -> Self:
+        if self.tenant_workspaces_enabled and (
+            self.environment != "production" or not self.private_accounts_enabled
+        ):
+            raise ValueError("Tenant workspaces require production private accounts.")
+        return self
 
     @property
     def app_version(self) -> str:

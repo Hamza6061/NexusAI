@@ -1,7 +1,7 @@
 # Milestone 40A — Private hosting pilot
 
 This is an owner-only deployment boundary, not a public multi-user service.
-The document index is still shared within this deployment; do not distribute
+Unless the optional tenant workspace mode below is enabled, the document index is shared within this deployment; do not distribute
 the owner credential to other users. Browser capability keys partition chat
 and research memory but are not an account/tenant authentication system.
 
@@ -94,10 +94,56 @@ Accounts and account session digests are stored separately in
 persist it with your other private data. Backups contain sensitive hashes and
 must be protected as production secrets.
 
-**An account cookie does not grant assistant, retrieval, research or document
-access and does not isolate those shared resources.** The original owner gate
+**In the 40B account-only mode, account cookies do not isolate shared resources.** The original owner gate
 still applies to every route, including account operations. Do not disclose
 the owner credential or invite public users. Signing out of the test account
 does not clear HTTP Basic owner access. Before a public release, implement
 tenant-scoped authorisation and storage, account recovery, email verification,
 durable login abuse controls, credential lifecycle management and review.
+
+
+## Optional isolated account workspaces (41)
+
+Enable only for the private pilot:
+
+```dotenv
+NEXUSAI_ENVIRONMENT=production
+NEXUSAI_PRIVATE_ACCOUNTS_ENABLED=true
+NEXUSAI_TENANT_WORKSPACES_ENABLED=true
+```
+
+The owner credential and HTTPS gate remain mandatory. A valid, unexpired account
+session is additionally required for workspace and intelligence routes.
+Sign in at `/accounts`, then open the workspace. Each account has its own
+SQLite knowledge, conversations and research databases under
+`<data_dir>/tenants/<account_id>/database/`. The account id is established
+by the server from the session, never from an arbitrary request header.
+The shared embedding model does not hold tenant-specific retrieval indexes.
+Repositories are constructed per request, so large libraries may incur extra
+index-rebuild latency; measure before expanding the private pilot.
+
+Existing shared data and browser capability keys are **not migrated or imported**.
+Back up the data directory before opting in. New workspaces start empty.
+Do not toggle back to shared mode while users are accessing the service.
+Keep the entire data directory private; OS-level access and backups are outside
+this application isolation boundary.
+
+The browser persists successful text conversations on the account's server
+instead of using shared origin local storage. Image turns are not persisted.
+Explicitly saved research and uploaded documents are account-specific.
+A fresh workspace context binds requests to the signed-in account, preventing
+stale tabs from silently switching accounts. Logout revokes the session; tabs
+close their workspaces when notified or when revalidation detects a change.
+Already delivered data or in-flight requests cannot be retroactively revoked.
+
+API clients first authenticate through the owner gate, sign into the account,
+and use its session cookie. Read `GET /api/v1/workspace/context`; attach the
+returned `account_id` as `X-NexusAI-Workspace` to subsequent protected API
+requests. It is a non-secret request binding, not an authentication token.
+An absent or mismatched binding receives 409; an absent or expired session
+receives 401. Browser capabilities cannot override session ownership.
+
+Before enabling public access, complete durable per-account request/token/cost
+quotas, account recovery, email verification, abuse testing and TLS-hosted
+security review. The private pilot is still single-worker, owner-gated, and
+not suitable for public registration.

@@ -33,6 +33,13 @@ function setMode(value) {
     status("");
 }
 
+function announceAccountChange() {
+    if (typeof BroadcastChannel === "undefined") return;
+    const channel = new BroadcastChannel("nexusai-workspace-session");
+    channel.postMessage("changed");
+    channel.close();
+}
+
 function showAccount(account) {
     $("signed-in").hidden = !account;
     $("signed-out").hidden = Boolean(account);
@@ -97,6 +104,7 @@ $("account-form").addEventListener("submit", async (event) => {
                 $("password").focus();
             } else {
                 showAccount(await response.json());
+                announceAccountChange();
                 status("");
             }
         } else if (response.status === 409) {
@@ -131,6 +139,7 @@ $("sign-out").addEventListener("click", async () => {
             return;
         }
         showAccount(null);
+        announceAccountChange();
         setMode(false);
         status("Signed out of your account. Owner access remains active.");
     } catch {

@@ -15,12 +15,11 @@ from nexusai.application.services.passwords import (
 )
 from nexusai.core.config import Settings
 from nexusai.infrastructure.repositories.account_store import (
+    COOKIE_NAME,
     Account,
     AccountUnavailable,
     SQLiteAccountStore,
 )
-
-COOKIE_NAME = "__Host-nexusai-account"
 
 
 def require_private_pilot(request: Request) -> None:

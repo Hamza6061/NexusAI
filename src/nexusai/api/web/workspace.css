@@ -133,3 +133,14 @@ textarea { width: 100%; resize: vertical; border: none; outline: none; line-heig
 #account-link { color: var(--accent); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 14px; text-decoration: none; text-align: center; }
 #account-link:hover { background: var(--bg); }
 #account-link[hidden] { display: none; }
+
+#workspace-startup { display: none; }
+body.initializing { display: grid; place-items: center; }
+body.initializing > aside, body.initializing > main { display: none; }
+body.initializing #workspace-startup {
+    display: block;
+    text-align: center;
+    padding: 2rem;
+}
+#workspace-startup a { color: inherit; }
+#remember-label[hidden] { display: none; }

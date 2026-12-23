@@ -7,9 +7,15 @@
 <link rel="stylesheet" href="/workspace.css">
 <script src="/markdown.js" defer></script>
 <script src="/chat-stream.js" defer></script>
+<script src="/workspace-session.js" defer></script>
 <script src="/workspace.js" defer></script>
 </head>
-<body>
+<body class="initializing">
+<section id="workspace-startup" role="status">
+    <strong>NexusAI</strong>
+    <p id="workspace-startup-status">Connecting securely to your workspace…</p>
+    <a href="/">Reload workspace</a>
+</section>
 <aside id="sidebar">
     <div class="brand">
         <div class="logo">N</div>
@@ -35,8 +41,8 @@
     <button id="clear-research">Clear saved research</button>
     <div class="sidebar-bottom">
         <a id="account-link" href="/accounts" hidden>Private account</a>
-        <label><input type="checkbox" id="remember"> Save chats on this device</label>
-        <label><input type="checkbox" id="server-memory"> Enable local server memory</label>
+        <label id="remember-label"><input type="checkbox" id="remember"> Save chats on this device</label>
+        <label><input type="checkbox" id="server-memory"> <span id="server-memory-label">Enable local server memory</span></label>
         <button id="clear">Clear chat history</button>
     </div>
 </aside>
