@@ -1,0 +1,23 @@
+{
+    # Local TLS CA belongs in the persistent Caddy volume, not the host trust
+    # store. Public domains use automatic certificate management.
+    skip_install_trust
+    servers {
+        timeouts {
+            read_header 10s
+            read_body 45s
+            idle 2m
+        }
+        max_header_size 32KB
+    }
+}
+
+{$NEXUSAI_DOMAIN} {
+    reverse_proxy app:8000 {
+        # Do not propagate the client's arbitrary Forwarded header.
+        header_up -Forwarded
+        header_up X-Forwarded-Proto {scheme}
+        header_up Host {host}
+        # No response write deadline: allow incremental SSE and research.
+    }
+}

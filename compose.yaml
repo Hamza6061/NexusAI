@@ -1,0 +1,111 @@
+name: nexusai
+services:
+  app:
+    build:
+      context: .
+      args:
+        TORCH_VERSION: "${NEXUSAI_TORCH_VERSION:-2.14.1}"
+    image: nexusai:private-pilot
+    init: true
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=256m,mode=1777
+    environment:
+      NEXUSAI_ENVIRONMENT: production
+      NEXUSAI_DEBUG: "false"
+      NEXUSAI_DATA_DIR: /app/data
+      NEXUSAI_CLOUD_ENABLED: "true"
+      NEXUSAI_CLOUD_MODEL: "${NEXUSAI_CLOUD_MODEL:-gpt-6.2-sol}"
+      NEXUSAI_WEB_SEARCH_ENABLED: "true"
+      NEXUSAI_PRIVATE_ACCOUNTS_ENABLED: "true"
+      NEXUSAI_TENANT_WORKSPACES_ENABLED: "true"
+      NEXUSAI_USAGE_LIMITS_ENABLED: "true"
+      NEXUSAI_ADMINISTRATION_ENABLED: "true"
+      NEXUSAI_DEPLOYMENT_ORIGIN: "https://${NEXUSAI_DOMAIN:-localhost}"
+      NEXUSAI_USAGE_INPUT_RATE_MICROUSD: "${NEXUSAI_USAGE_INPUT_RATE_MICROUSD:?Set the positive input token price in .env.deploy}"
+      NEXUSAI_USAGE_OUTPUT_RATE_MICROUSD: "${NEXUSAI_USAGE_OUTPUT_RATE_MICROUSD:?Set the positive output token price in .env.deploy}"
+      NEXUSAI_USAGE_WEB_RATE_MICROUSD: "${NEXUSAI_USAGE_WEB_RATE_MICROUSD:?Set the positive web search price in .env.deploy}"
+      NEXUSAI_USAGE_ACCOUNT_BUDGET_MICROUSD: "${NEXUSAI_USAGE_ACCOUNT_BUDGET_MICROUSD:-2000000}"
+      NEXUSAI_USAGE_GLOBAL_BUDGET_MICROUSD: "${NEXUSAI_USAGE_GLOBAL_BUDGET_MICROUSD:-8000000}"
+    secrets:
+      - owner_token
+      - openai_key
+    volumes:
+      - nexus_data:/app/data
+    networks:
+      backend: {}
+    command:
+      - python
+      - -m
+      - uvicorn
+      - nexusai.api.main:create_app
+      - --factory
+      - --host
+      - "0.0.0.0"
+      - --port
+      - "8000"
+      - --workers
+      - "1"
+      - --proxy-headers
+      - "--forwarded-allow-ips=127.0.0.1,${NEXUSAI_PROXY_IP:-172.29.44.2}"
+      - --no-access-log
+    healthcheck:
+      test: ["CMD", "python", "/app/deploy/container.py", "health"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 90s
+    stop_grace_period: 40s
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      NEXUSAI_DOMAIN: "${NEXUSAI_DOMAIN:-localhost}"
+    ports:
+      - "${NEXUSAI_BIND_IP:-127.0.0.1}:80:80"
+      - "${NEXUSAI_BIND_IP:-127.0.0.1}:443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      backend:
+        ipv4_address: "${NEXUSAI_PROXY_IP:-172.29.44.2}"
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+networks:
+  backend:
+    # Private to this Compose project; outbound internet remains necessary
+    # for cloud inference. Do not attach untrusted containers.
+    driver: bridge
+    ipam:
+      config:
+        - subnet: "${NEXUSAI_BACKEND_SUBNET:-172.29.44.0/24}"
+          ip_range: "${NEXUSAI_BACKEND_POOL:-172.29.44.128/25}"
+
+volumes:
+  nexus_data:
+  caddy_data:
+  caddy_config:
+
+secrets:
+  owner_token:
+    file: ./deploy/secrets/owner_token
+  openai_key:
+    file: ./deploy/secrets/openai_key

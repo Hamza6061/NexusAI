@@ -162,13 +162,19 @@ def _answer(request: Request, payload: ChatRequest) -> ChatResponse:
         raise ConversationConflictError()
 
     settings = cast(Settings, request.app.state.settings)
+    search_context = payload.mode == "web" or payload.auto_search
     cloud_context = (
         settings.cloud_enabled
-        and payload.mode == "general"
-        and not payload.auto_search
+        and payload.mode in {"general", "web"}
+        and (not search_context or settings.web_search_enabled)
         and payload.document_id is None
+        and payload.page_number is None
     )
-    history = conversation_context(conversation) if cloud_context else ()
+    history = (
+        conversation_context(conversation, web_only=search_context)
+        if cloud_context
+        else ()
+    )
     result = _answer_once(request, payload, history=history)
     store.append(
         owner,

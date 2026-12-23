@@ -93,16 +93,37 @@ def conversation_detail(conversation: Conversation) -> ConversationDetailRespons
     )
 
 
-def conversation_context(conversation: Conversation) -> tuple[dict[str, str], ...]:
-    """Use only prior explicitly cloud-general turns; never documents or web."""
+def conversation_context(
+    conversation: Conversation, *, web_only: bool = False
+) -> tuple[dict[str, str], ...]:
+    """Reuse eligible cloud turns without exposing document or private chat history.
+
+    Search-enabled requests only receive previously eligible web/automatic turns.
+    General cloud requests may reuse those turns as well as general cloud chat.
+    Legacy turns excluded from cloud context remain excluded.
+    """
+    allowed_modes = {"web", "auto"} if web_only else {"general", "web", "auto"}
     remaining = MAX_CONTEXT_CHARACTERS
     selected: list[dict[str, str]] = []
     for turn in reversed(conversation.turns):
-        if not turn.cloud_context:
+        if (
+            not turn.cloud_context
+            or turn.mode not in allowed_modes
+            or turn.document_id is not None
+        ):
             continue
         response = ChatResponse.model_validate_json(turn.response_json)
+        if (
+            not response.answered
+            or response.mode not in {"general", "web"}
+            or any(source.kind == "document" for source in response.citations)
+        ):
+            continue
         question = turn.question[:1000]
-        answer = response.answer[:1800]
+        # Preserve enough of a recent research report for ordinal follow-ups.
+        # Older turns still use the smaller limit within the same total budget.
+        answer_limit = 4500 if not selected and turn.mode in {"web", "auto"} else 1800
+        answer = response.answer[:answer_limit]
         size = len(question) + len(answer)
         if size > remaining or len(selected) >= MAX_CONTEXT_TURNS:
             break

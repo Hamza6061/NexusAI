@@ -577,11 +577,11 @@ function updateNotice() {
         vision: "Attach a JPEG, PNG or WebP up to 8 MiB. Your browser converts it to a single PNG frame. Pixels and your question go to the cloud model, without web tools. Images are not saved to NexusAI; text may be saved in browser history. Avoid sensitive images.",
         documents: "Document mode uses local retrieval. If cloud AI is enabled, selected excerpts go to the AI provider for answering, not to its search tools.",
         combined: "Combined research sends your current question to public web search. Selected document excerpts may go to the cloud AI provider separately, without web search tools. Avoid sensitive questions.",
-        web: "Web research sends your current question to external search engines. Avoid sensitive information.",
-        auto: "Automatic web research may send your current question to external search engines. Avoid sensitive information.",
+        web: "Web research may send your question and recent web/automatic conversation turns to the AI provider and search engines. General-only and document history is excluded. Avoid sensitive information.",
+        auto: "Automatic web research may send your question and recent web/automatic conversation turns to the AI provider and search engines. General-only and document history is excluded. Avoid sensitive information.",
         research: "Deep research uses two public search passes (up to six search calls total) and a separate synthesis request. Saving is optional. Do not include sensitive information.",
         research_library: "Search saved research from the last 30 days using local semantic retrieval. Matching summaries go to the cloud model without web tools. No live refresh is performed.",
-        general: "General cloud chat may send saved conversation context to the AI provider. AI answers may contain errors."
+        general: "General cloud chat may send recent general and web conversation context to the AI provider, without web tools. AI answers may contain errors."
     };
     $("save-research-label").hidden = mode !== "research";
     if (mode !== "research") $("save-research").checked = false;

@@ -262,3 +262,7 @@ __marimo__/
 
 # macOS metadata
 .DS_Store
+
+# Production deployment secrets (never commit)
+/deploy/secrets/
+!/.env.deploy.example
