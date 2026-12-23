@@ -20,3 +20,11 @@ The private administrator dashboard includes process-local request, latency,
 routing and tool execution metrics. See
 [operational metrics](docs/architecture/operational-metrics.md) for access,
 privacy boundaries and interpretation.
+
+## Continuous integration
+
+The existing GitHub Actions workflow runs pinned dependency checks, linting,
+typing, tests, coverage, offline agent regression, browser tests, wheel
+validation and vulnerability auditing. See
+[CI quality gates](docs/development/continuous-integration.md) for local checks
+and the scope of CI versus private deployment smoke checks.

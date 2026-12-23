@@ -51,6 +51,7 @@ jobs:
             -r configs/wheels-macos-arm64-py312.txt
 
       - name: Install pinned dependencies
+        id: dependencies
         run: |
           .venv/bin/python -m pip install \
             --no-index \
@@ -67,20 +68,105 @@ jobs:
             -e ".[rag,dev]"
 
       - name: Verify dependency consistency
+        id: consistency
         run: .venv/bin/python -m pip check
 
       - name: Run engineering quality gates
+        id: quality
         run: |
+          .venv/bin/python -m ruff check scripts/verify_wheel.py
+          .venv/bin/python -m ruff format --check scripts/verify_wheel.py
           .venv/bin/python -m pre_commit run --all-files --verbose
 
+      - name: Report branch-aware test coverage
+        id: coverage
+        run: |
+          mkdir -p "$RUNNER_TEMP/nexusai-ci"
+          .venv/bin/python -m coverage json -o "$RUNNER_TEMP/nexusai-ci/coverage.json"
+          .venv/bin/python - "$RUNNER_TEMP/nexusai-ci/coverage.json" <<'PYTHON'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          totals = json.loads(Path(sys.argv[1]).read_text())["totals"]
+          with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
+              print("## Test coverage", file=summary)
+              print(f"- Overall coverage: {totals['percent_covered']:.2f}%", file=summary)
+              print(f"- Covered statements: {totals['covered_lines']}/{totals['num_statements']}", file=summary)
+              print(f"- Covered branches: {totals['covered_branches']}/{totals['num_branches']}", file=summary)
+          PYTHON
+
+      - name: Run offline agent regression gate
+        id: agents
+        run: |
+          mkdir -p "$RUNNER_TEMP/nexusai-ci"
+          .venv/bin/python -m nexusai.agent_evaluation --json > "$RUNNER_TEMP/nexusai-ci/agents.json"
+          .venv/bin/python - "$RUNNER_TEMP/nexusai-ci/agents.json" <<'PYTHON'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          report = json.loads(Path(sys.argv[1]).read_text())
+          total, passed, failed = report["total"], report["passed"], report["failed"]
+          if not (total > 0 and passed == total and failed == 0
+                  and report["mode"] == "offline_scripted"
+                  and report["paid_model_calls"] == 0
+                  and report["external_model_cost_usd"] == 0):
+              raise SystemExit("Offline regression gate failed.")
+          with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
+              print("## Agent regression", file=summary)
+              print(f"- Scripted fixtures: {passed}/{total}", file=summary)
+              print("- Paid model calls: 0", file=summary)
+              print("- Not a live model quality benchmark.", file=summary)
+          PYTHON
+
       - name: Verify browser renderer
+        id: frontend
         run: |
           node --version
-          node --check src/nexusai/api/web/markdown.js
-          node --check src/nexusai/api/web/workspace.js
-          node --check src/nexusai/api/web/chat-stream.js
+          for script in src/nexusai/api/web/*.js; do
+            node --check "$script"
+          done
           node --test tests/frontend/*.cjs
 
+      - name: Build and verify distribution wheel
+        id: wheel
+        run: |
+          WHEEL_DIR="$(mktemp -d "$RUNNER_TEMP/nexusai-wheel.XXXXXX")"
+          trap 'rm -rf "$WHEEL_DIR"' EXIT
+          .venv/bin/python -m pip wheel --no-index --no-deps --no-build-isolation \
+            --wheel-dir "$WHEEL_DIR" .
+          .venv/bin/python scripts/verify_wheel.py "$WHEEL_DIR"
+
       - name: Audit dependency vulnerabilities
+        id: audit
         run: |
           .venv/bin/python -m pip_audit --skip-editable -s osv
+
+      - name: Summarize quality gates
+        if: ${{ always() }}
+        env:
+          DEPENDENCIES: ${{ steps.dependencies.outcome }}
+          CONSISTENCY: ${{ steps.consistency.outcome }}
+          QUALITY: ${{ steps.quality.outcome }}
+          COVERAGE: ${{ steps.coverage.outcome }}
+          AGENTS: ${{ steps.agents.outcome }}
+          FRONTEND: ${{ steps.frontend.outcome }}
+          WHEEL: ${{ steps.wheel.outcome }}
+          AUDIT: ${{ steps.audit.outcome }}
+        run: |
+          {
+            echo '## NexusAI quality gates'
+            echo '| Gate | Outcome |'
+            echo '| --- | --- |'
+            echo "| Dependency installation | ${DEPENDENCIES:-not run} |"
+            echo "| Dependency consistency | ${CONSISTENCY:-not run} |"
+            echo "| Lint, format, types, tests | ${QUALITY:-not run} |"
+            echo "| Coverage report | ${COVERAGE:-not run} |"
+            echo "| Offline agent evaluation | ${AGENTS:-not run} |"
+            echo "| Browser syntax and tests | ${FRONTEND:-not run} |"
+            echo "| Distribution wheel | ${WHEEL:-not run} |"
+            echo "| Vulnerability audit | ${AUDIT:-not run} |"
+          } >> "$GITHUB_STEP_SUMMARY"
