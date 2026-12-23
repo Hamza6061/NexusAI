@@ -56,3 +56,11 @@ textarea { width: 100%; resize: vertical; border: none; outline: none; line-heig
   .suggestions { grid-template-columns: 1fr; }
   #composer { padding: 10px; }
 }
+
+#vision-preview[hidden] { display: none; }
+#vision-preview { display: flex; align-items: center; gap: 12px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; margin-bottom: 12px; }
+#vision-thumbnail { width: 64px; height: 64px; object-fit: contain; border-radius: 6px; background: var(--bg); }
+#vision-filename { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+#remove-image { font-size: 12px; }
+.composer-toolbar { flex-wrap: wrap; }
+.composer-toolbar #mode { flex: 1; min-width: 0; }

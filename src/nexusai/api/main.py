@@ -15,6 +15,7 @@ from nexusai.api.routes.assistant import router as assistant_router
 from nexusai.api.routes.health import router as health_router
 from nexusai.api.routes.intelligence import router as intelligence_router
 from nexusai.api.routes.streaming import router as streaming_router
+from nexusai.api.routes.vision import router as vision_router
 from nexusai.api.routes.workspace import router as workspace_router
 from nexusai.core.config import Settings, get_settings
 from nexusai.core.logging import configure_logging
@@ -65,6 +66,7 @@ def create_app(
     app.include_router(intelligence_router)
     app.include_router(streaming_router)
     app.include_router(assistant_router)
+    app.include_router(vision_router)
     app.include_router(workspace_router)
 
     return app

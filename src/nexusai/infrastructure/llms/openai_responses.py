@@ -2,6 +2,7 @@
 
 import os
 import re
+from base64 import b64encode
 from dataclasses import dataclass
 from html import unescape
 from time import perf_counter
@@ -9,7 +10,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from nexusai.core.exceptions import ModelUnavailableError
+from nexusai.core.exceptions import InvalidInputError, ModelUnavailableError
 from nexusai.domain.interfaces.language_model import GenerationResult
 
 API_URL = "https://api.openai.com/v1/responses"
@@ -120,6 +121,56 @@ class OpenAIResponsesModel:
             payload["tool_choice"] = "required" if web_search else "auto"
             payload["max_tool_calls"] = 3
 
+        return self._request(payload, web_search=web_search, auto_search=auto_search)
+
+    def analyze_image(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        image_bytes: bytes,
+        media_type: str,
+    ) -> GenerationResult:
+        """Send prepared image pixels with text; never expose web or other tools."""
+        if media_type not in {"image/jpeg", "image/png"} or not image_bytes:
+            raise InvalidInputError("Invalid prepared image.")
+        if len(image_bytes) > 8 * 1024 * 1024:
+            raise InvalidInputError("Prepared image exceeds the cloud upload limit.")
+        image_url = f"data:{media_type};base64," + b64encode(image_bytes).decode(
+            "ascii"
+        )
+        payload: dict[str, object] = {
+            "model": self._model,
+            "instructions": system_prompt,
+            "input": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "input_text", "text": user_prompt},
+                        {
+                            "type": "input_image",
+                            "image_url": image_url,
+                            "detail": "high",
+                        },
+                    ],
+                }
+            ],
+            "store": False,
+            "reasoning": {"effort": "low"},
+            "max_output_tokens": 4000,
+        }
+        result = self._request(payload)
+        if result.citations or result.generation.model_key != self.model_key:
+            raise ModelUnavailableError("Unexpected image analysis provider response.")
+        return result.generation
+
+    def _request(
+        self,
+        payload: dict[str, object],
+        *,
+        web_search: bool = False,
+        auto_search: bool = False,
+    ) -> CloudResult:
         started = perf_counter()
 
         try:
@@ -235,6 +286,9 @@ class OpenAIResponsesModel:
             isinstance(item, dict) and item.get("type") == "web_search_call"
             for item in output
         )
+
+        if used_web and not (web_search or auto_search):
+            raise ModelUnavailableError("Unexpected web search in tool-free inference.")
 
         if (web_search or (auto_search and used_web)) and not citations:
             raise ModelUnavailableError("Web research returned no valid citations.")

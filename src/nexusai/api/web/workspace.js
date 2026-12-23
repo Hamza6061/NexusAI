@@ -7,6 +7,8 @@ const researchKey = "nexusai-studio-research-owner-v1";
 let chats = [];
 let active = null;
 let busy = false;
+let pendingImage = null;
+let pendingImageURL = null;
 
 function element(tag, text, className) {
     const node = document.createElement(tag);
@@ -126,6 +128,8 @@ function current() {
 
 function newChat() {
     if (busy) return;
+    clearImage();
+    updateNotice();
     const chat = {
         id: crypto.randomUUID(),
         title: "New conversation",
@@ -145,6 +149,8 @@ function history() {
         if (chat.id === active) button.classList.add("selected");
         button.disabled = busy;
         button.onclick = () => {
+            clearImage();
+            updateNotice();
             active = chat.id;
             render();
         };
@@ -372,9 +378,96 @@ function render() {
     container.scrollTop = container.scrollHeight;
 }
 
+function clearImage() {
+    if (pendingImageURL) URL.revokeObjectURL(pendingImageURL);
+    pendingImageURL = null;
+    pendingImage = null;
+    $("vision-file").value = "";
+    $("vision-thumbnail").removeAttribute("src");
+    $("vision-filename").textContent = "";
+    $("vision-preview").hidden = true;
+}
+
+async function normalizeImage(file) {
+    // Decode in the browser, not on the Python server. Only the normalised
+    // pixels (not the original image file) are sent for analysis.
+    const bitmap = await createImageBitmap(file, {imageOrientation: "from-image"});
+    try {
+        if (!bitmap.width || !bitmap.height
+            || Math.max(bitmap.width, bitmap.height) > 8192
+            || bitmap.width * bitmap.height > 16_000_000) {
+            throw new Error("Image dimensions exceed the supported limit.");
+        }
+        const canvas = document.createElement("canvas");
+        const context = canvas.getContext("2d", {alpha: false});
+        if (!context) throw new Error("Image preparation is not available.");
+        let scale = Math.min(1, 3072 / Math.max(bitmap.width, bitmap.height));
+        for (let attempt = 0; attempt < 6; attempt++) {
+            canvas.width = Math.max(1, Math.floor(bitmap.width * scale));
+            canvas.height = Math.max(1, Math.floor(bitmap.height * scale));
+            context.fillStyle = "#fff";
+            context.fillRect(0, 0, canvas.width, canvas.height);
+            context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+            const png = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+            if (png && png.type === "image/png" && png.size <= 8 * 1024 * 1024) {
+                return png;
+            }
+            scale *= 0.75;
+        }
+        throw new Error("Unable to prepare PNG within the upload limit.");
+    } finally {
+        bitmap.close();
+    }
+}
+
+function encodeImage(file) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("Unable to read the image."));
+        reader.onabort = () => reject(new Error("Image reading cancelled."));
+        reader.onload = () => {
+            if (typeof reader.result !== "string" || !reader.result.includes(",")) {
+                reject(new Error("Unable to encode the image."));
+                return;
+            }
+            resolve(reader.result.slice(reader.result.indexOf(",") + 1));
+        };
+        reader.readAsDataURL(file);
+    });
+}
+
+$("attach-image").onclick = () => {
+    if (!busy) $("vision-file").click();
+};
+$("vision-file").onchange = event => {
+    const file = event.target.files[0];
+    if (busy || !file) return;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)
+        || file.size > 8 * 1024 * 1024 || !file.size) {
+        clearImage();
+        $("notice").textContent = "Choose a static JPEG, PNG or WebP image up to 8 MiB.";
+        return;
+    }
+    clearImage();
+    pendingImage = file;
+    pendingImageURL = URL.createObjectURL(file);
+    $("vision-thumbnail").src = pendingImageURL;
+    $("vision-filename").textContent = file.name;
+    $("vision-preview").hidden = false;
+    $("mode").value = "vision";
+    updateNotice();
+    $("question").focus();
+};
+$("remove-image").onclick = () => {
+    clearImage();
+    updateNotice();
+};
+
 function updateNotice() {
     const mode = $("mode").value;
+    if (mode !== "vision" && pendingImage) clearImage();
     const notices = {
+        vision: "Attach a JPEG, PNG or WebP up to 8 MiB. Your browser converts it to a single PNG frame. Pixels and your question go to the cloud model, without web tools. Images are not saved to NexusAI; text may be saved in browser history. Avoid sensitive images.",
         documents: "Document mode uses local retrieval. If cloud AI is enabled, selected excerpts go to the AI provider for answering, not to its search tools.",
         combined: "Combined research sends your current question to public web search. Selected document excerpts may go to the cloud AI provider separately, without web search tools. Avoid sensitive questions.",
         web: "Web research sends your current question to external search engines. Avoid sensitive information.",
@@ -395,6 +488,11 @@ $("chat-form").onsubmit = async event => {
 
     const chat = current();
     const mode = $("mode").value;
+    const image = mode === "vision" ? pendingImage : null;
+    if (mode === "vision" && !image) {
+        $("notice").textContent = "Attach an image before sending.";
+        return;
+    }
     const saveResearch = mode === "research" && $("save-research").checked;
     const documentId = ["documents", "combined"].includes(mode)
         ? $("documents").value : "";
@@ -406,7 +504,7 @@ $("chat-form").onsubmit = async event => {
     );
 
     chat.messages.push({
-        role: "user", text: question,
+        role: "user", text: image ? question + "\n[Image attached]" : question,
         mode, document_id: documentId
     });
 
@@ -415,6 +513,7 @@ $("chat-form").onsubmit = async event => {
     }
 
     $("question").value = "";
+    clearImage();
     busy = true;
     $("send").disabled = true;
     $("new-chat").disabled = true;
@@ -422,37 +521,49 @@ $("chat-form").onsubmit = async event => {
     save();
 
     try {
-        const payload = {
-            question,
-            mode: mode === "auto" ? "general" : mode,
-            top_k: 5
-        };
-        if (mode === "auto") payload.auto_search = true;
+        let result;
+        if (image) {
+            result = await api("/api/v1/vision", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({
+                    question, media_type: "image/png",
+                    image_base64: await encodeImage(await normalizeImage(image))
+                })
+            });
+        } else {
+            const payload = {
+                question,
+                mode: mode === "auto" ? "general" : mode,
+                top_k: 5
+            };
+            if (mode === "auto") payload.auto_search = true;
 
-        if (documentId && ["documents", "combined"].includes(mode)) {
-            payload.document_id = documentId;
-        }
-        if (previous && !["web", "auto", "combined", "research", "research_library"].includes(mode)) {
-            payload.previous_question = previous.text.slice(0, 400);
-        }
-        let headers = {"Content-Type": "application/json"};
-        if ($("server-memory").checked) {
-            headers = await ensureConversation(chat);
-            payload.conversation_id = chat.server_id;
-        }
+            if (documentId && ["documents", "combined"].includes(mode)) {
+                payload.document_id = documentId;
+            }
+            if (previous && !["web", "auto", "combined", "research", "research_library"].includes(mode)) {
+                payload.previous_question = previous.text.slice(0, 400);
+            }
+            let headers = {"Content-Type": "application/json"};
+            if ($("server-memory").checked) {
+                headers = await ensureConversation(chat);
+                payload.conversation_id = chat.server_id;
+            }
 
-        if (saveResearch) {
-            payload.save_research = true;
-            headers = {...headers, ...researchHeaders(true)};
-        } else if (mode === "research_library") {
-            headers = {...headers, ...researchHeaders(true)};
-        }
+            if (saveResearch) {
+                payload.save_research = true;
+                headers = {...headers, ...researchHeaders(true)};
+            } else if (mode === "research_library") {
+                headers = {...headers, ...researchHeaders(true)};
+            }
 
-        const result = await api("/api/v1/chat", {
-            method: "POST",
-            headers,
-            body: JSON.stringify(payload)
-        });
+            result = await api("/api/v1/chat", {
+                method: "POST",
+                headers,
+                body: JSON.stringify(payload)
+            });
+        }
 
         chat.messages.push({
             role: "assistant",
@@ -612,6 +723,8 @@ $("delete-chat").onclick = async () => {
                 method: "DELETE", headers: memoryHeaders()
             });
         }
+        clearImage();
+        updateNotice();
         chats = chats.filter(candidate => candidate.id !== chat.id);
         active = chats[0]?.id || null;
         if (active) render();
