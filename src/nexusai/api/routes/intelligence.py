@@ -8,10 +8,12 @@ from starlette.concurrency import run_in_threadpool
 from nexusai.api.dependencies import get_rag_service
 from nexusai.api.schemas.intelligence import (
     AnswerResponse,
+    DocumentCatalogueResponse,
     IndexingResponse,
     QuestionRequest,
     SearchRequest,
     SearchResponse,
+    StoredDocumentResponse,
 )
 from nexusai.application.services.document_validation import (
     DEFAULT_MAX_DOCUMENT_SIZE,
@@ -100,6 +102,21 @@ async def upload_document(
     return result
 
 
+@router.get("/documents", response_model=DocumentCatalogueResponse)
+def list_documents(request: Request) -> DocumentCatalogueResponse:
+    """Return verified document metadata."""
+
+    service = get_rag_service(request)
+    documents = service.knowledge.list_documents()
+
+    return DocumentCatalogueResponse(
+        documents=tuple(
+            StoredDocumentResponse.model_validate(document) for document in documents
+        ),
+        document_count=len(documents),
+    )
+
+
 @router.post("/search", response_model=SearchResponse)
 def search_documents(
     request: Request,
@@ -129,6 +146,7 @@ def answer_question(
         top_k=payload.top_k,
         document_id=payload.document_id,
         page_number=payload.page_number,
+        previous_question=payload.previous_question,
     )
 
     return AnswerResponse.model_validate(result)

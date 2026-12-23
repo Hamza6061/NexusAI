@@ -14,6 +14,7 @@ from nexusai.application.services.grounded_context import (
     INSUFFICIENT_EVIDENCE,
     EvidenceSource,
     GroundedContextBuilder,
+    validate_previous_question,
 )
 from nexusai.core.exceptions import (
     InvalidInputError,
@@ -141,6 +142,7 @@ class RagService:
         top_k: int = 5,
         document_id: UUID | None = None,
         page_number: int | None = None,
+        previous_question: str | None = None,
     ) -> RagResult:
         """Answer a question with validated source references."""
 
@@ -173,20 +175,43 @@ class RagService:
         ):
             raise InvalidInputError("Invalid page filter.")
 
+        validate_previous_question(previous_question)
+
         started = perf_counter()
 
-        retrieval = self.knowledge.search(
-            question,
-            top_k=top_k,
-            document_id=document_id,
-            page_number=page_number,
-        )
+        retrieval_query = question
+
+        if previous_question is not None:
+            combined = f"{question}\n{previous_question}"
+
+            if len(combined) <= 1000:
+                retrieval_query = combined
+
+        try:
+            retrieval = self.knowledge.search(
+                retrieval_query,
+                top_k=top_k,
+                document_id=document_id,
+                page_number=page_number,
+            )
+        except InvalidInputError:
+            if retrieval_query == question:
+                raise
+
+            # Fall back when the combined query exceeds model limits.
+            retrieval = self.knowledge.search(
+                question,
+                top_k=top_k,
+                document_id=document_id,
+                page_number=page_number,
+            )
 
         context_started = perf_counter()
 
         context = self.context_builder.build(
             question,
             retrieval,
+            previous_question=previous_question,
         )
 
         context_ms = (perf_counter() - context_started) * 1000

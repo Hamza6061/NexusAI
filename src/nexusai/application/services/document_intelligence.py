@@ -19,6 +19,7 @@ from nexusai.domain.entities.document import Document
 from nexusai.domain.entities.document_chunk import DocumentChunk
 from nexusai.domain.interfaces.knowledge_repository import (
     KnowledgeRepository,
+    StoredDocument,
 )
 
 
@@ -123,6 +124,11 @@ class DocumentIntelligenceService:
                 reused=False,
                 elapsed_ms=(perf_counter() - started) * 1000,
             )
+
+    def list_documents(self) -> tuple[StoredDocument, ...]:
+        """Return the persistent document catalogue."""
+        with self._lock:
+            return self._repository.list_documents()
 
     def refresh_index(self) -> None:
         """Invalidate the current cache for the next search."""

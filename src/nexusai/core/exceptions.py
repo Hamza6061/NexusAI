@@ -76,3 +76,10 @@ class ConfigurationError(NexusAIError):
 
     code = "configuration_error"
     public_message = "An application configuration error occurred."
+
+
+class ExternalSearchUnavailableError(NexusAIError):
+    """Raised when the external search provider is unavailable."""
+
+    code = "external_search_unavailable"
+    public_message = "External web search is unavailable."

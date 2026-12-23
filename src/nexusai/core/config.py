@@ -27,6 +27,9 @@ class Settings(BaseSettings):
 
     debug: bool = False
 
+    cloud_enabled: bool = False
+    cloud_model: Literal["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"] = "gpt-6.2-sol"
+
     api_host: str = "127.0.0.1"
 
     api_port: int = Field(
@@ -38,6 +41,8 @@ class Settings(BaseSettings):
     data_dir: Path = Path("data")
 
     hybrid_retrieval: bool = False
+
+    web_search_enabled: bool = False
 
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
 

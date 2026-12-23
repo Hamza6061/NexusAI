@@ -10,6 +10,9 @@ where = ["src"]
 include = ["nexusai", "nexusai.*"]
 namespaces = false
 
+[tool.setuptools.package-data]
+nexusai = ["api/web/*.html", "api/web/*.css", "api/web/*.js"]
+
 [project]
 name = "nexusai"
 version = "0.1.0"

@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NexusAI — Intelligence Studio</title>
+<link rel="stylesheet" href="/workspace.css">
+<script src="/workspace.js" defer></script>
+</head>
+<body>
+<aside id="sidebar">
+    <div class="brand">
+        <div class="logo">N</div>
+        <div><strong>NexusAI</strong><small>Intelligence Studio</small></div>
+    </div>
+    <button id="new-chat" class="primary">+ New conversation</button>
+    <h3>Conversations</h3>
+    <div id="history"></div>
+    <h3>Knowledge library</h3>
+    <label class="upload">
+        + Add PDF or TXT
+        <input id="files" type="file" accept=".pdf,.txt" multiple hidden>
+    </label>
+    <select id="documents">
+        <option value="">All documents</option>
+    </select>
+    <p id="library-status" class="muted"></p>
+    <div class="sidebar-bottom">
+        <label><input type="checkbox" id="remember"> Save chats on this device</label>
+        <button id="clear">Clear chat history</button>
+    </div>
+</aside>
+<main>
+    <header>
+        <button id="toggle-sidebar" aria-label="Toggle sidebar">☰</button>
+        <span>NexusAI Assistant</span>
+        <span id="health" class="status">Connecting</span>
+    </header>
+    <section id="messages" aria-live="polite"></section>
+    <section id="composer">
+        <form id="chat-form">
+            <textarea id="question" maxlength="1000" rows="3"
+                placeholder="Ask NexusAI anything..." required></textarea>
+            <div class="toolbar">
+                <select id="mode">
+                    <option value="general">General conversation</option>
+                    <option value="auto">Automatic AI + web</option>
+                    <option value="documents">My documents</option>
+                    <option value="web">Web research</option>
+                    <option value="combined">Combined intelligence</option>
+                </select>
+                <button type="submit" class="primary" id="send">Send ↑</button>
+            </div>
+        </form>
+        <p class="muted" id="notice"></p>
+    </section>
+</main>
+</body>
+</html>

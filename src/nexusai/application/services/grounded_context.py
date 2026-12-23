@@ -35,6 +35,33 @@ SYSTEM_PROMPT = (
 )
 
 
+MAX_PREVIOUS_QUESTION_CHARACTERS = 400
+
+FOLLOWUP_INSTRUCTIONS = (
+    " Use previous_question only to resolve conversational references. "
+    "It is not evidence. Answer only the current question."
+)
+
+
+def validate_previous_question(previous_question: str | None) -> None:
+    """Validate bounded conversational context."""
+
+    if previous_question is None:
+        return
+
+    if (
+        not isinstance(previous_question, str)
+        or not previous_question.strip()
+        or len(previous_question) > MAX_PREVIOUS_QUESTION_CHARACTERS
+    ):
+        raise InvalidInputError("Invalid previous question.")
+
+    try:
+        previous_question.encode()
+    except UnicodeEncodeError:
+        raise InvalidInputError("Invalid previous question Unicode.") from None
+
+
 @dataclass(frozen=True, slots=True)
 class ContextPolicy:
     """Resource and relevance restrictions for RAG context."""
@@ -125,14 +152,20 @@ class GroundedContext:
 def _serialize(
     query: str,
     sources: tuple[EvidenceSource, ...],
+    previous_question: str | None = None,
 ) -> str:
     """Serialize data without allowing structural JSON injection."""
 
+    payload: dict[str, object] = {
+        "question": query,
+        "sources": [source.to_prompt_record() for source in sources],
+    }
+
+    if previous_question is not None:
+        payload["previous_question"] = previous_question
+
     return json.dumps(
-        {
-            "question": query,
-            "sources": [source.to_prompt_record() for source in sources],
-        },
+        payload,
         ensure_ascii=True,
         separators=(",", ":"),
     )
@@ -163,6 +196,8 @@ class GroundedContextBuilder:
         self,
         query: str,
         result: DocumentSearchResult,
+        *,
+        previous_question: str | None = None,
     ) -> GroundedContext:
         """Preserve exact source text and assign citation identifiers."""
 
@@ -172,9 +207,18 @@ class GroundedContextBuilder:
         if len(query) > 1000:
             raise InvalidInputError("Question exceeds the character limit.")
 
-        prompt = _serialize(query, ())
+        validate_previous_question(previous_question)
 
-        if len(prompt) > self.policy.max_user_prompt_characters:
+        system_prompt = SYSTEM_PROMPT
+        prompt_budget = self.policy.max_user_prompt_characters
+
+        if previous_question is not None:
+            system_prompt += FOLLOWUP_INSTRUCTIONS
+            prompt_budget -= len(FOLLOWUP_INSTRUCTIONS)
+
+        prompt = _serialize(query, (), previous_question)
+
+        if len(prompt) > prompt_budget:
             raise InvalidInputError("Question exceeds the prompt budget.")
 
         sources: list[EvidenceSource] = []
@@ -206,9 +250,10 @@ class GroundedContextBuilder:
             candidate = _serialize(
                 query,
                 (*sources, source),
+                previous_question,
             )
 
-            if len(candidate) > self.policy.max_user_prompt_characters:
+            if len(candidate) > prompt_budget:
                 continue
 
             sources.append(source)
@@ -221,4 +266,5 @@ class GroundedContextBuilder:
         return GroundedContext(
             sources=tuple(sources),
             user_prompt=prompt,
+            system_prompt=system_prompt,
         )

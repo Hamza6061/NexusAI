@@ -445,6 +445,68 @@ class SQLiteKnowledgeStore:
 
         return stored
 
+    def list_documents(self) -> tuple[StoredDocument, ...]:
+        """Read verified catalogue metadata without loading vectors."""
+
+        documents: list[StoredDocument] = []
+
+        with self._connection() as connection:
+            connection.execute("BEGIN")
+            self._check_configuration(connection)
+
+            rows = connection.execute(
+                """
+                SELECT d.*, COUNT(c.chunk_id) AS actual_count
+                FROM documents AS d
+                LEFT JOIN chunks AS c
+                    ON c.document_id = d.document_id
+                GROUP BY d.document_id
+                ORDER BY d.created_at DESC, d.document_id
+                """
+            )
+
+            try:
+                for row in rows:
+                    document = Document(
+                        document_id=UUID(row["document_id"]),
+                        filename=row["filename"],
+                        size_bytes=row["size_bytes"],
+                        sha256=row["sha256"],
+                        created_at=datetime.fromisoformat(row["created_at"]),
+                    )
+
+                    count = row["chunk_count"]
+
+                    if not _positive_integer(count):
+                        raise ValueError("Invalid stored chunk count.")
+
+                    if (
+                        row["actual_count"] != count
+                        or _document_fingerprint(document, count)
+                        != row["metadata_sha256"]
+                    ):
+                        raise ValueError("Stored document metadata mismatch.")
+
+                    documents.append(
+                        StoredDocument(
+                            document=document,
+                            chunk_count=count,
+                        )
+                    )
+
+            except (
+                ValueError,
+                TypeError,
+                KeyError,
+                IndexError,
+                NexusAIError,
+            ) as error:
+                raise StorageError(
+                    "Stored document catalogue verification failed."
+                ) from error
+
+        return tuple(documents)
+
     def load_snapshot(self) -> KnowledgeSnapshot:
         """Restore and verify stored document metadata and vectors."""
 

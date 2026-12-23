@@ -1,0 +1,418 @@
+"use strict";
+
+const $ = id => document.getElementById(id);
+const key = "nexusai-studio-chats-v1";
+let chats = [];
+let active = null;
+let busy = false;
+
+function element(tag, text, className) {
+    const node = document.createElement(tag);
+    if (text !== undefined) node.textContent = text;
+    if (className) node.className = className;
+    return node;
+}
+
+async function api(url, options = {}) {
+    const response = await fetch(url, options);
+    const data = await response.json();
+    if (!response.ok) {
+        throw new Error(data.message || data.detail?.message || "Request failed: " + response.status);
+    }
+    return data;
+}
+
+function save() {
+    if ($("remember").checked) {
+        try { localStorage.setItem(key, JSON.stringify(chats)); }
+        catch { $("notice").textContent = "Unable to save chats locally."; }
+    }
+}
+
+function current() {
+    return chats.find(chat => chat.id === active);
+}
+
+function newChat() {
+    if (busy) return;
+    const chat = {
+        id: crypto.randomUUID(),
+        title: "New conversation",
+        messages: []
+    };
+    chats.unshift(chat);
+    active = chat.id;
+    render();
+    save();
+    $("question").focus();
+}
+
+function history() {
+    $("history").replaceChildren();
+    for (const chat of chats) {
+        const button = element("button", chat.title, "history-item");
+        if (chat.id === active) button.classList.add("selected");
+        button.disabled = busy;
+        button.onclick = () => {
+            active = chat.id;
+            render();
+        };
+        $("history").append(button);
+    }
+}
+
+async function loadLibrary() {
+    try {
+        const data = await api("/api/v1/documents");
+        const docs = Array.isArray(data) ? data : (data.documents || data.items || []);
+        const previous = $("documents").value;
+        $("documents").replaceChildren(new Option("All documents", ""));
+        for (const doc of docs) {
+            $("documents").append(
+                new Option(doc.filename, doc.document_id || doc.id)
+            );
+        }
+        $("documents").value = previous;
+        if ($("documents").selectedIndex === -1) $("documents").value = "";
+        $("library-status").textContent = `${docs.length} indexed documents`;
+    } catch (error) {
+        $("library-status").textContent = error.message;
+    }
+}
+
+async function upload(file) {
+    const form = new FormData();
+    form.append("file", file);
+    return api("/api/v1/documents", {
+        method: "POST", body: form
+    });
+}
+
+function safeURL(value) {
+    try {
+        const url = new URL(value);
+        return ["http:", "https:"].includes(url.protocol)
+            ? url.href : null;
+    } catch { return null; }
+}
+
+async function retain(source, button) {
+    button.disabled = true;
+    button.textContent = "Saving...";
+    try {
+        const url = safeURL(source.url);
+        if (!url || !source.text) throw new Error("Invalid source");
+
+        const content = [
+            "External web evidence snapshot",
+            "Title: " + (source.title || "Untitled source"),
+            "URL: " + url,
+            "Provider: " + (source.provider || "Web search"),
+            "Retrieved: " + (source.retrieved_at || "Not recorded"),
+            "",
+            "Search result excerpt (not a verified full article):",
+            source.text
+        ].join("\n");
+
+        const cleaned = content.replace(
+            /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, ""
+        );
+
+        const digest = await crypto.subtle.digest(
+            "SHA-256", new TextEncoder().encode(cleaned)
+        );
+        const hash = Array.from(new Uint8Array(digest))
+            .map(value => value.toString(16).padStart(2, "0")).join("");
+
+        await upload(new File(
+            [cleaned], `web-source-${hash.slice(0, 24)}.txt`,
+            {type: "text/plain"}
+        ));
+        button.textContent = "Saved to knowledge";
+        await loadLibrary();
+    } catch (error) {
+        button.textContent = "Retry save";
+        button.disabled = false;
+        $("notice").textContent = error.message;
+    }
+}
+
+function sourceCard(source) {
+    const card = element("div", undefined, "source");
+    const citation = source.source_id ? `[${source.source_id}] ` : "";
+    card.append(element("strong",
+        citation + (source.title || source.filename || "Source")));
+
+    if (source.page_number) {
+        card.append(element("p", `Page ${source.page_number}`, "muted"));
+    }
+
+    const url = safeURL(source.url);
+    if (url) {
+        const link = element("a", "Open original source");
+        link.href = url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        card.append(link);
+    }
+
+    card.append(element("p", source.text || ""));
+
+    if (url && source.text) {
+        const button = element("button", "Save to knowledge");
+        button.onclick = () => retain(source, button);
+        card.append(button);
+    }
+    return card;
+}
+
+function renderMessage(message) {
+    const node = element("article", undefined, message.role);
+
+    if (message.role === "user") {
+        node.textContent = message.text;
+        return node;
+    }
+
+    node.append(element("strong", "NexusAI"));
+
+    const answer = element("div", undefined, "answer");
+    const citations = message.citations || [];
+
+    for (const fragment of message.text.split(/(\[W[1-9][0-9]*\])/g)) {
+        const match = fragment.match(/^\[(W[1-9][0-9]*)\]$/);
+        const source = match
+            ? citations.find(item => item.source_id === match[1])
+            : null;
+
+        const url = source ? safeURL(source.url) : null;
+
+        if (url) {
+            const link = element("a", fragment);
+            link.href = url;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            answer.append(link);
+        } else {
+            answer.append(document.createTextNode(fragment));
+        }
+    }
+
+    node.append(answer);
+
+
+    const sources = [...(message.citations || [])];
+    for (const item of message.web_results || []) {
+        if (!sources.some(source => source.url && source.url === item.url)) {
+            sources.push(item);
+        }
+    }
+    if (sources.length) {
+        const details = element("details");
+        details.append(element("summary", `${sources.length} source records`));
+        for (const source of sources) details.append(sourceCard(source));
+        node.append(details);
+    }
+
+    if (message.elapsed_ms !== undefined) {
+        node.append(element("p",
+            `Completed in ${(message.elapsed_ms / 1000).toFixed(2)} s`,
+            "muted"));
+    }
+    const copy = element("button", "Copy answer");
+    copy.onclick = async () => {
+        try {
+            await navigator.clipboard.writeText(message.text);
+            copy.textContent = "Copied";
+        } catch {
+            copy.textContent = "Copy unavailable";
+        }
+    };
+    node.append(copy);
+    return node;
+}
+
+function render() {
+    history();
+    const container = $("messages");
+    container.replaceChildren();
+
+    if (!current()?.messages.length) {
+        const welcome = element("div", undefined, "welcome");
+        welcome.append(element("h1", "What would you like to explore?"));
+        welcome.append(element("p",
+            "Your private assistant for conversation, knowledge and research.",
+            "muted"));
+
+        const suggestions = element("div", undefined, "suggestions");
+        for (const [label, question, mode] of [
+            ["Explore artificial intelligence", "Explain agentic AI in simple terms.", "general"],
+            ["Research the web", "What are the latest developments in artificial intelligence?", "web"],
+            ["Understand my documents", "Summarise the key findings in my documents.", "documents"],
+            ["Help me code", "Explain how to design a Python REST API.", "general"]
+        ]) {
+            const button = element("button", label);
+            button.onclick = () => {
+                $("question").value = question;
+                $("mode").value = mode;
+                updateNotice();
+                $("question").focus();
+            };
+            suggestions.append(button);
+        }
+        welcome.append(suggestions);
+        container.append(welcome);
+    } else {
+        for (const message of current().messages) {
+            container.append(renderMessage(message));
+        }
+    }
+
+    if (busy) {
+        container.append(element("p", "NexusAI is processing your request...", "muted"));
+    }
+    container.scrollTop = container.scrollHeight;
+}
+
+function updateNotice() {
+    const mode = $("mode").value;
+    $("notice").textContent = ["web", "combined", "auto"].includes(mode)
+        ? "Web research sends your current question to external search engines. Avoid sensitive information."
+        : "Local inference. AI-generated answers may contain errors.";
+}
+
+$("chat-form").onsubmit = async event => {
+    event.preventDefault();
+    const question = $("question").value.trim();
+    if (!question || busy) return;
+
+    const chat = current();
+    const mode = $("mode").value;
+    const documentId = $("documents").value;
+
+    const previous = [...chat.messages].reverse().find(
+        message => message.role === "user"
+            && message.mode === mode
+            && message.document_id === documentId
+    );
+
+    chat.messages.push({
+        role: "user", text: question,
+        mode, document_id: documentId
+    });
+
+    if (chat.title === "New conversation") {
+        chat.title = question.slice(0, 42);
+    }
+
+    $("question").value = "";
+    busy = true;
+    $("send").disabled = true;
+    $("new-chat").disabled = true;
+    render();
+    save();
+
+    try {
+        const payload = {
+            question,
+            mode: mode === "auto" ? "general" : mode,
+            top_k: 5
+        };
+        if (mode === "auto") payload.auto_search = true;
+
+        if (documentId && ["documents", "combined"].includes(mode)) {
+            payload.document_id = documentId;
+        }
+        if (previous) payload.previous_question = previous.text;
+
+        const result = await api("/api/v1/chat", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify(payload)
+        });
+
+        chat.messages.push({
+            role: "assistant",
+            text: result.answer,
+            citations: result.citations || [],
+            web_results: result.web_results || [],
+            elapsed_ms: result.elapsed_ms
+        });
+    } catch (error) {
+        chat.messages.push({
+            role: "assistant",
+            text: "Unable to complete the request. " + error.message
+        });
+    } finally {
+        busy = false;
+        $("send").disabled = false;
+        $("new-chat").disabled = false;
+        render();
+        save();
+        $("question").focus();
+    }
+};
+
+$("question").onkeydown = event => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        $("chat-form").requestSubmit();
+    }
+};
+
+$("files").onchange = async event => {
+    let uploaded = 0;
+    for (const file of event.target.files) {
+        try {
+            await upload(file);
+            uploaded++;
+        } catch (error) {
+            $("notice").textContent = file.name + ": " + error.message;
+        }
+    }
+    await loadLibrary();
+    if (uploaded) $("notice").textContent = `${uploaded} file(s) indexed.`;
+    event.target.value = "";
+};
+
+$("mode").onchange = updateNotice;
+$("new-chat").onclick = newChat;
+$("toggle-sidebar").onclick = () => document.body.classList.toggle("hide-sidebar");
+$("remember").onchange = () => {
+    if ($("remember").checked) save();
+    else localStorage.removeItem(key);
+};
+$("clear").onclick = () => {
+    if (busy || !confirm("Clear conversation history? Documents will not be deleted.")) return;
+    chats = [];
+    localStorage.removeItem(key);
+    newChat();
+};
+
+try {
+    const stored = localStorage.getItem(key);
+    if (stored) {
+        chats = JSON.parse(stored);
+        $("remember").checked = true;
+    }
+} catch { chats = []; }
+
+if (chats.length) {
+    active = chats[0].id;
+    render();
+} else {
+    newChat();
+}
+
+api("/health").then(() => {
+    $("health").textContent = "Local API online";
+}).catch(() => {
+    $("health").textContent = "API unavailable";
+});
+
+loadLibrary();
+updateNotice();
+
+if (window.innerWidth < 760) {
+    document.body.classList.add("hide-sidebar");
+}

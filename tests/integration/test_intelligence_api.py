@@ -599,3 +599,257 @@ def test_stream_openapi_registration(client):
     specification = client.get("/openapi.json").json()
 
     assert "/api/v1/ask/stream" in specification["paths"]
+
+
+def test_workspace_assets(client):
+    for path, media_type in (
+        ("/", "text/html"),
+        ("/workspace.css", "text/css"),
+        ("/workspace.js", "application/javascript"),
+    ):
+        response = client.get(path)
+
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith(media_type)
+        assert response.headers["x-content-type-options"] == "nosniff"
+        assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+
+    assert "Intelligence Studio" in client.get("/").text
+
+
+def test_persistent_document_catalogue(client):
+    initial = client.get("/api/v1/documents")
+
+    assert initial.status_code == 200
+    assert initial.json() == {
+        "documents": [],
+        "document_count": 0,
+    }
+
+    assert upload(client).status_code == 201
+    assert upload(client, "farm.txt", FARM_TEXT).status_code == 201
+    assert upload(client, "duplicate.txt").status_code == 200
+
+    response = client.get("/api/v1/documents")
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["document_count"] == 2
+    assert {item["document"]["filename"] for item in data["documents"]} == {
+        "ai.txt",
+        "farm.txt",
+    }
+
+    assert all(item["chunk_count"] == 1 for item in data["documents"])
+    assert AI_TEXT.decode() not in response.text
+
+
+def test_conversational_followup(client, model):
+    import json
+
+    assert upload(client, "farm.txt", FARM_TEXT).status_code == 201
+
+    baseline = client.post(
+        "/api/v1/ask",
+        json={"question": "What does it require?"},
+    )
+
+    assert baseline.json()["status"] == "insufficient_evidence"
+
+    model.text = "Rice cultivation requires irrigation [S1]."
+
+    response = client.post(
+        "/api/v1/ask/stream",
+        json={
+            "question": "What does it require?",
+            "previous_question": "How is rice cultivated?",
+        },
+    )
+
+    events = parse_stream_events(response)
+    result = events[-1][1]
+
+    assert result["answered"] is True
+    assert result["citations"][0]["filename"] == "farm.txt"
+
+    system_prompt, user_prompt = model.calls[-1]
+    payload = json.loads(user_prompt)
+
+    assert payload["question"] == "What does it require?"
+    assert payload["previous_question"] == "How is rice cultivated?"
+    assert "It is not evidence" in system_prompt
+
+
+@pytest.mark.parametrize(
+    "previous",
+    ["", "   ", "x" * 401, 123],
+)
+def test_invalid_previous_question(client, previous):
+    response = client.post(
+        "/api/v1/ask",
+        json={
+            "question": "Explain this.",
+            "previous_question": previous,
+        },
+    )
+
+    assert response.status_code == 422
+
+
+def test_general_chat(client, model):
+    model.text = "Artificial intelligence enables pattern learning."
+
+    response = client.post(
+        "/api/v1/chat",
+        json={
+            "question": "What is artificial intelligence?",
+            "mode": "general",
+        },
+    )
+
+    assert response.status_code == 200
+
+    result = response.json()
+
+    assert result["answered"] is True
+    assert result["mode"] == "general"
+    assert result["citations"] == []
+    assert result["web_results"] == []
+    assert len(model.calls) == 1
+
+
+def test_document_chat(client, model):
+    assert upload(client).status_code == 201
+
+    response = client.post(
+        "/api/v1/chat",
+        json={
+            "question": "How do neural networks learn?",
+            "mode": "documents",
+        },
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+
+    assert result["answered"] is True
+    assert result["citations"][0]["kind"] == "document"
+
+
+def test_web_search_disabled(client):
+    response = client.post(
+        "/api/v1/chat",
+        json={
+            "question": "Latest AI research",
+            "mode": "web",
+        },
+    )
+
+    assert response.status_code == 503
+
+
+def test_web_and_combined_chat(tmp_path, rag, model, monkeypatch):
+    from nexusai.domain.interfaces.web_search import WebSearchHit
+    from nexusai.infrastructure.search.searxng import SearxngSearchProvider
+
+    queries = []
+
+    def search(provider, query, *, limit=5):
+        queries.append(query)
+
+        return (
+            WebSearchHit(
+                title="Public research",
+                url="https://example.org/research",
+                text="Neural networks learn from data.",
+                provider="test",
+                retrieved_at="2026-12-23T00:00:00+00:00",
+            ),
+        )
+
+    monkeypatch.setattr(SearxngSearchProvider, "search", search)
+
+    app = create_app(
+        Settings(
+            environment="testing",
+            data_dir=tmp_path,
+            web_search_enabled=True,
+        ),
+        rag_factory=lambda: rag,
+    )
+
+    with TestClient(app) as client:
+        model.text = "Neural networks learn from data [W1]."
+
+        response = client.post(
+            "/api/v1/chat",
+            json={
+                "question": "How do neural networks learn?",
+                "previous_question": "PRIVATE_CONTEXT",
+                "mode": "web",
+            },
+        )
+
+        assert response.status_code == 200
+        assert response.json()["answered"] is True
+        assert response.json()["citations"][0]["kind"] == "web"
+        assert queries == ["How do neural networks learn?"]
+
+        assert upload(client).status_code == 201
+
+        model.text = "Training data is used [S1]. Research agrees [W1]."
+
+        response = client.post(
+            "/api/v1/chat",
+            json={
+                "question": "How do neural networks learn?",
+                "mode": "combined",
+            },
+        )
+
+        assert response.status_code == 200
+
+        assert {source["kind"] for source in response.json()["citations"]} == {
+            "document",
+            "web",
+        }
+
+        model.text = "Fabricated source [W999]."
+
+        response = client.post(
+            "/api/v1/chat",
+            json={
+                "question": "How do neural networks learn?",
+                "mode": "web",
+            },
+        )
+
+        assert response.json()["status"] == "invalid_citations"
+        assert "Fabricated source" not in response.text
+
+
+def test_general_chat_stream(client, model):
+    model.text = "AI is a field of computer science."
+
+    response = client.post(
+        "/api/v1/chat/stream",
+        json={"question": "Explain AI.", "mode": "general"},
+    )
+
+    events = parse_stream_events(response)
+
+    assert events[0][0] == "processing"
+    assert events[-1][0] == "result"
+    assert events[-1][1]["answered"] is True
+
+
+def test_chat_rejects_cross_origin(client):
+    response = client.post(
+        "/api/v1/chat",
+        json={"question": "Explain AI."},
+        headers={"Origin": "https://untrusted.example"},
+    )
+
+    assert response.status_code == 403

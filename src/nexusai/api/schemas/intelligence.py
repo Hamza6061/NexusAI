@@ -24,6 +24,11 @@ class SearchRequest(RetrievalOptions):
 
 class QuestionRequest(RetrievalOptions):
     question: str = Field(min_length=1, max_length=1000)
+    previous_question: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=400,
+    )
 
 
 class AttributeResponse(BaseModel):
@@ -37,6 +42,16 @@ class DocumentResponse(AttributeResponse):
     size_bytes: int
     sha256: str
     created_at: datetime
+
+
+class StoredDocumentResponse(AttributeResponse):
+    document: DocumentResponse
+    chunk_count: int
+
+
+class DocumentCatalogueResponse(BaseModel):
+    documents: tuple[StoredDocumentResponse, ...]
+    document_count: int
 
 
 class IndexingResponse(AttributeResponse):
