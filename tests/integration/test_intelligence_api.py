@@ -606,6 +606,7 @@ def test_workspace_assets(client):
         ("/", "text/html"),
         ("/workspace.css", "text/css"),
         ("/workspace.js", "application/javascript"),
+        ("/markdown.js", "application/javascript"),
     ):
         response = client.get(path)
 
@@ -614,7 +615,11 @@ def test_workspace_assets(client):
         assert response.headers["x-content-type-options"] == "nosniff"
         assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
 
-    assert "Intelligence Studio" in client.get("/").text
+    workspace = client.get("/")
+    assert "Intelligence Studio" in workspace.text
+    assert 'src="/markdown.js"' in workspace.text
+    assert "img-src 'self' blob:" in workspace.headers["content-security-policy"]
+    assert "script-src 'self'" in workspace.headers["content-security-policy"]
 
 
 def test_persistent_document_catalogue(client):

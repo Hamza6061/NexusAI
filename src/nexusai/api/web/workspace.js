@@ -278,26 +278,7 @@ function renderMessage(message) {
     node.append(element("strong", "NexusAI"));
 
     const answer = element("div", undefined, "answer");
-    const citations = message.citations || [];
-
-    for (const fragment of message.text.split(/(\[W[1-9][0-9]*\])/g)) {
-        const match = fragment.match(/^\[(W[1-9][0-9]*)\]$/);
-        const source = match
-            ? citations.find(item => item.source_id === match[1])
-            : null;
-
-        const url = source ? safeURL(source.url) : null;
-
-        if (url) {
-            const link = element("a", fragment);
-            link.href = url;
-            link.target = "_blank";
-            link.rel = "noopener noreferrer";
-            answer.append(link);
-        } else {
-            answer.append(document.createTextNode(fragment));
-        }
-    }
+    NexusMarkdown.render(answer, message.text, message.citations || []);
 
     node.append(answer);
 

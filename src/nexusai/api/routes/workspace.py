@@ -18,6 +18,7 @@ WORKSPACE_HEADERS = {
         "script-src 'self'; "
         "style-src 'self'; "
         "connect-src 'self'; "
+        "img-src 'self' blob:; "
         "object-src 'none'; "
         "base-uri 'none'; "
         "frame-ancestors 'none'; "
@@ -48,6 +49,15 @@ def workspace_styles() -> FileResponse:
 def workspace_script() -> FileResponse:
     return FileResponse(
         WEB_DIRECTORY / "workspace.js",
+        media_type="application/javascript",
+        headers=WORKSPACE_HEADERS,
+    )
+
+
+@router.get("/markdown.js")
+def markdown_script() -> FileResponse:
+    return FileResponse(
+        WEB_DIRECTORY / "markdown.js",
         media_type="application/javascript",
         headers=WORKSPACE_HEADERS,
     )

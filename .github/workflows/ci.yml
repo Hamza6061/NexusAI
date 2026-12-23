@@ -73,6 +73,13 @@ jobs:
         run: |
           .venv/bin/python -m pre_commit run --all-files --verbose
 
+      - name: Verify browser renderer
+        run: |
+          node --version
+          node --check src/nexusai/api/web/markdown.js
+          node --check src/nexusai/api/web/workspace.js
+          node --test tests/frontend/test_markdown.cjs
+
       - name: Audit dependency vulnerabilities
         run: |
           .venv/bin/python -m pip_audit --skip-editable -s osv
