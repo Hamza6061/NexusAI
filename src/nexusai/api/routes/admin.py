@@ -4,7 +4,7 @@ from time import time
 from typing import Annotated, Literal, Self, cast
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, model_validator
 
@@ -13,6 +13,7 @@ from nexusai.api.routes.workspace import WEB_DIRECTORY, WORKSPACE_HEADERS
 from nexusai.api.tenant_workspace import workspace_context
 from nexusai.core.account_policy import AccountQuotas
 from nexusai.core.config import Settings
+from nexusai.core.operations_metrics import OperationsMetrics
 from nexusai.infrastructure.repositories.account_store import (
     Account,
     AccountMissing,
@@ -118,6 +119,13 @@ def overview(request: Request, store: Store, account: Admin) -> dict[str, object
             key: getattr(settings, key) for key in AccountQuotas.model_fields
         },
     }
+
+
+@router.get("/api/v1/admin/metrics")
+def operational_metrics(request: Request, response: Response) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    metrics = cast(OperationsMetrics, request.app.state.operations_metrics)
+    return metrics.snapshot()
 
 
 @router.get("/api/v1/admin/accounts/{identifier}")

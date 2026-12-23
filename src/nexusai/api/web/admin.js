@@ -22,6 +22,7 @@ const workspace = NexusWorkspace.createClient({onInvalid() {
     $("accounts").replaceChildren();
     $("audit").replaceChildren();
     $("account-usage").replaceChildren();
+    clearMetrics();
     $("quota-fields").replaceChildren();
     $("selected-email").textContent = "";
     $("selected-id").textContent = "";
@@ -123,6 +124,97 @@ function renderOverview(value) {
         list.append(tr);
     }
 }
+const operationLabels = {
+    health: "Health", chat: "Chat", chat_stream: "Chat streaming",
+    vision: "Image analysis", documents: "Documents", search: "Search",
+    ask: "Document answer", ask_stream: "Document streaming", other_api: "Other API"
+};
+const modeLabels = {
+    general: "General", documents: "Documents", web: "Web research",
+    combined: "Combined", research: "Deep research", research_library: "Saved research",
+    agent: "Computation", agent_native: "Native tools", agent_mcp: "MCP tools"
+};
+const routingLabels = {
+    document_selection: "Selected document", document_intent: "Document request",
+    mcp_intent: "Unit conversion", computation_intent: "Calculation", web_intent: "Web request",
+    general_default: "General request", agent_followup: "Agent follow-up"
+};
+const toolLabels = {
+    calculate: "Calculator", describe_numbers: "Statistics", convert_units: "MCP unit converter"
+};
+function clearMetrics() {
+    $("performance-data").hidden = true;
+    $("performance-status").textContent = "";
+    $("performance-uptime").textContent = "";
+    for (const id of ["performance-count", "performance-success", "performance-errors", "performance-limited"]) {
+        $(id).textContent = "—";
+    }
+    $("performance-chat").textContent = "";
+    for (const id of ["performance-routes", "performance-agents", "performance-tools",
+        "performance-routing", "performance-chat-modes"]) $(id).replaceChildren();
+}
+function ms(value) {
+    if (value === null) return "—";
+    if (!Number.isFinite(value) || value < 0) throw new Error("Invalid latency.");
+    return value.toLocaleString(undefined, {maximumFractionDigits: 1}) + " ms";
+}
+function renderMetrics(value) {
+    clearMetrics();
+    if (value.schema_version !== 1 || value.scope !== "process") {
+        throw new Error("Unsupported metrics report.");
+    }
+    const totals = {requests: 0, success: 0, errors: 0, limited: 0};
+    const routes = $("performance-routes");
+    for (const [key, label] of Object.entries(operationLabels)) {
+        const item = value.http[key];
+        const outcomes = item.outcomes;
+        const count = number(item.requests);
+        const errors = outcomes["4xx"] + outcomes["5xx"] + outcomes.incomplete;
+        totals.requests += item.requests;
+        totals.success += outcomes["2xx"];
+        totals.errors += errors;
+        totals.limited += item.rate_limited;
+        const percentile = item.p95_upper_ms === null
+            ? (item.requests ? "> 60,000 ms" : "—") : "≤ " + ms(item.p95_upper_ms);
+        routes.append(row([label, count, number(outcomes["4xx"]), number(outcomes["5xx"]),
+            number(outcomes.incomplete), ms(item.mean_ms), percentile, ms(item.max_ms)]));
+    }
+    $("performance-count").textContent = number(totals.requests);
+    $("performance-success").textContent = number(totals.success);
+    $("performance-errors").textContent = number(totals.errors);
+    $("performance-limited").textContent = number(totals.limited);
+    $("performance-uptime").textContent = "Process uptime: " + number(Math.floor(value.uptime_seconds / 60)) + " min";
+    $("performance-chat").textContent = "Chat streaming application errors: " +
+        number(value.chat_stream_errors) + " (may occur within HTTP 200 streams).";
+    for (const key of ["agent", "agent_native", "agent_mcp"]) {
+        const item = value.agent[key];
+        $("performance-agents").append(row([modeLabels[key], number(item.results),
+            number(item.model_calls), number(item.tool_attempts)]));
+    }
+    for (const [key, label] of Object.entries(toolLabels)) {
+        const item = value.tools[key];
+        $("performance-tools").append(row([label, number(item.completed), number(item.rejected)]));
+    }
+    for (const [key, label] of Object.entries(routingLabels)) {
+        $("performance-routing").append(node("dt", label), node("dd", number(value.routing[key])));
+    }
+    for (const [key, label] of Object.entries(modeLabels)) {
+        const item = value.chat[key];
+        $("performance-chat-modes").append(row([label, number(item.answered), number(item.not_answered)]));
+    }
+    $("performance-status").textContent = "Latency includes both successful and unsuccessful HTTP requests.";
+    $("performance-data").hidden = false;
+}
+async function loadMetrics() {
+    try {
+        renderMetrics(await request("/api/v1/admin/metrics"));
+    } catch (error) {
+        clearMetrics();
+        if (!workspace.closed) $("performance-status").textContent = "Operational metrics unavailable. Refresh to retry.";
+        if (workspace.closed) throw error;
+    }
+}
+
 function renderAccount(value) {
     const account = value.account;
     selected = account;
@@ -182,6 +274,7 @@ async function loadAudit(older = false) {
 }
 async function refresh() {
     renderOverview(await request("/api/v1/admin/overview"));
+    await loadMetrics();
     if (selected) await selectAccount(selected.id);
     await loadAudit();
     $("dashboard").hidden = false;

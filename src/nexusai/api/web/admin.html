@@ -28,6 +28,55 @@
             <div><span>Estimated monthly spend</span><strong id="global-cost">—</strong></div>
         </section>
         <p class="subtle" id="usage-note"></p>
+        <section class="panel" aria-labelledby="performance-heading">
+            <div class="heading">
+                <h2 id="performance-heading">Operational metrics</h2>
+                <span id="performance-uptime" class="subtle"></span>
+            </div>
+            <p id="performance-status" class="subtle" role="status">Loading metrics…</p>
+            <div id="performance-data" hidden>
+                <section class="metrics performance-summary" aria-label="HTTP and chat totals">
+                    <div><span>Observed HTTP requests</span><strong id="performance-count">—</strong></div>
+                    <div><span>HTTP 2xx responses</span><strong id="performance-success">—</strong></div>
+                    <div><span>HTTP 4xx / 5xx / incomplete</span><strong id="performance-errors">—</strong></div>
+                    <div><span>Rate limited (429)</span><strong id="performance-limited">—</strong></div>
+                </section>
+                <div class="table-scroll">
+                    <table aria-label="Request latency by operation">
+                        <thead><tr><th>Operation</th><th>Requests</th><th>4xx</th><th>5xx</th><th>Incomplete</th><th>Mean</th><th>p95 bound</th><th>Max</th></tr></thead>
+                        <tbody id="performance-routes"></tbody>
+                    </table>
+                </div>
+                <p id="performance-chat" class="subtle"></p>
+                <div class="performance-grid">
+                    <div>
+                        <h3>Returned agent results</h3>
+                        <div class="table-scroll"><table>
+                            <thead><tr><th>Mode</th><th>Results</th><th>Model calls</th><th>Tool attempts</th></tr></thead>
+                            <tbody id="performance-agents"></tbody>
+                        </table></div>
+                    </div>
+                    <div>
+                        <h3>Tool execution traces</h3>
+                        <div class="table-scroll"><table>
+                            <thead><tr><th>Tool</th><th>Completed</th><th>Rejected</th></tr></thead>
+                            <tbody id="performance-tools"></tbody>
+                        </table></div>
+                    </div>
+                </div>
+                <details>
+                    <summary>Routing selections and chat results</summary>
+                    <div class="performance-grid">
+                        <dl id="performance-routing" class="detail-metrics"></dl>
+                        <div class="table-scroll"><table>
+                            <thead><tr><th>Mode</th><th>Answered</th><th>Not answered</th></tr></thead>
+                            <tbody id="performance-chat-modes"></tbody>
+                        </table></div>
+                    </div>
+                </details>
+                <p class="subtle">Process-local counters reset on app restart. HTTP latency covers completion of the response, including streaming. Agent totals count returned traces only; failed or interrupted calls can still incur provider usage. Monthly spend above uses the persistent usage ledger.</p>
+            </div>
+        </section>
         <section class="panel">
             <h2>Accounts</h2>
             <div class="table-scroll">

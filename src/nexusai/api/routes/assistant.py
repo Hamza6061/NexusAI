@@ -43,6 +43,7 @@ from nexusai.core.exceptions import (
     ModelUnavailableError,
     NexusAIError,
 )
+from nexusai.core.operations_metrics import OperationsMetrics
 from nexusai.infrastructure.repositories.conversation_store import MAX_TURNS, StoredTurn
 from nexusai.infrastructure.search.searxng import SearxngSearchProvider
 
@@ -409,6 +410,17 @@ def _admit_deep_research(request: Request, payload: ChatRequest) -> None:
             ledger.admit_request(research=True)
 
 
+def _record_chat(request: Request, result: ChatResponse) -> None:
+    metrics = cast(OperationsMetrics, request.app.state.operations_metrics)
+    metrics.record_chat(
+        mode=result.mode,
+        answered=result.answered,
+        routing_reason=result.routing.reason if result.routing is not None else None,
+        agent_model_calls=result.agent_model_calls,
+        tool_steps=tuple((step.tool, step.status) for step in result.agent_steps),
+    )
+
+
 @router.post("/chat", response_model=ChatResponse)
 def chat(
     request: Request,
@@ -420,7 +432,9 @@ def chat(
     response.headers["Cache-Control"] = "no-store"
 
     _admit_deep_research(request, payload)
-    return _answer(request, payload)
+    result = _answer(request, payload)
+    _record_chat(request, result)
+    return result
 
 
 def _can_stream_cloud(settings: Settings, payload: ChatRequest) -> bool:
@@ -500,6 +514,7 @@ async def _live_chat(
                         cloud_context=event.answered,
                     ),
                 )
+            _record_chat(request, event)
             yield _encode_event("result", event.model_dump(mode="json"))
             return
     finally:
@@ -545,9 +560,13 @@ async def _stream_chat(
 
         result = await task
 
+        _record_chat(request, result)
         yield _encode_event("result", result.model_dump(mode="json"))
 
     except NexusAIError as error:
+        cast(
+            OperationsMetrics, request.app.state.operations_metrics
+        ).record_chat_stream_error()
         yield _encode_event(
             "error",
             {
@@ -557,6 +576,9 @@ async def _stream_chat(
         )
 
     except Exception as error:
+        cast(
+            OperationsMetrics, request.app.state.operations_metrics
+        ).record_chat_stream_error()
         logger.error(
             "Chat request failed: type=%s",
             type(error).__name__,

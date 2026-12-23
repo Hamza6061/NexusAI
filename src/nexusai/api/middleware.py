@@ -7,6 +7,8 @@ from uuid import uuid4
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from nexusai.core.operations_metrics import OperationsMetrics, http_group
+
 logger = logging.getLogger(__name__)
 
 REQUEST_ID_HEADER = "X-Request-ID"
@@ -30,8 +32,9 @@ def build_trace_headers(
 class RequestTracingMiddleware:
     """Trace HTTP requests without inspecting sensitive content."""
 
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, metrics: OperationsMetrics | None = None) -> None:
         self.app = app
+        self.metrics = metrics
 
     async def __call__(
         self,
@@ -51,9 +54,11 @@ class RequestTracingMiddleware:
         state["request_started_at"] = started_at
 
         status_code: int | None = None
+        completed = False
+        group = http_group(scope["path"])
 
         async def send_with_trace(message: Message) -> None:
-            nonlocal status_code
+            nonlocal status_code, completed
 
             if message["type"] == "http.response.start":
                 status_code = message["status"]
@@ -68,6 +73,10 @@ class RequestTracingMiddleware:
                 )
 
             await send(message)
+            if message["type"] == "http.response.body" and not message.get(
+                "more_body", False
+            ):
+                completed = True
 
         try:
             await self.app(
@@ -77,6 +86,9 @@ class RequestTracingMiddleware:
             )
         finally:
             duration_ms = (perf_counter() - started_at) * 1000
+
+            if self.metrics is not None and group is not None:
+                self.metrics.record_http(group, status_code, completed, duration_ms)
 
             route_template = getattr(
                 scope.get("route"),
