@@ -17,6 +17,7 @@ RoutingReason = Literal[
     "computation_intent",
     "web_intent",
     "general_default",
+    "agent_followup",
 ]
 
 
@@ -59,6 +60,16 @@ _NO_TOOLS = re.compile(
     r"\b(?:no|without|avoid)\s+(?:the\s+)?(?:tools?|mcp|calculator)\b"
     r"|\b(?:do not|don't|never)\s+(?:use|call|invoke|run)\b"
 )
+_FOLLOW_UP = re.compile(
+    r"\b(?:previous|last|that|this|above|same)\s+"
+    r"(?:result|answer|value|mean|median|sum|number|calculation|conversion|dataset)\b"
+    r"|\b(?:increase|decrease|multiply|divide|reduce|double|halve|convert)\s+"
+    r"(?:it|that|this)\b"
+    r"|\b(?:those|these|the same|the previous)\s+(?:numbers|values|results|data)\b"
+    r"|\bits\s+(?:mean|median|variance|standard deviation|sum)\b"
+    r"|\b(?:what was|remind me of)\s+(?:the\s+)?"
+    r"(?:result|mean|median|sum|value|answer)\b"
+)
 _NUMBER = re.compile(r"\d")
 _COMPUTE = re.compile(
     r"\b(?:calculate|compute|evaluate|solve)\b"
@@ -80,6 +91,7 @@ def choose_route(
     cloud_enabled: bool,
     web_enabled: bool,
     mcp_enabled: bool,
+    previous_agent: Literal["agent_native", "agent_mcp"] | None = None,
 ) -> RouteDecision:
     """Resolve exactly one existing mode without accessing history or files."""
 
@@ -106,6 +118,10 @@ def choose_route(
         return RouteDecision("web", "web_intent")
     if tools_allowed and cloud_enabled and mcp_enabled and _CONVERSION.search(text):
         return RouteDecision("agent_mcp", "mcp_intent")
+    if tools_allowed and previous_agent is not None and _FOLLOW_UP.search(text):
+        if not cloud_enabled or (previous_agent == "agent_mcp" and not mcp_enabled):
+            raise ModelUnavailableError("Previous agent capability is disabled.")
+        return RouteDecision(previous_agent, "agent_followup")
     if (
         tools_allowed
         and cloud_enabled

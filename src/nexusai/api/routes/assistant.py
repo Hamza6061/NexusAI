@@ -16,20 +16,30 @@ from nexusai.api.conversation_memory import (
     ConversationDetailResponse,
     ConversationSummaryResponse,
     ConversationTitle,
+    agent_conversation_context,
     conversation_context,
     conversation_detail,
+    is_agent_mode,
     memory_access,
+    previous_agent_mode,
 )
 from nexusai.api.dependencies import get_rag_service
 from nexusai.api.error_handlers import get_error_status
 from nexusai.api.routes.streaming import _encode_event
-from nexusai.api.schemas.assistant import ChatRequest, ChatResponse, RoutingResponse
+from nexusai.api.schemas.assistant import (
+    AgentMemoryResponse,
+    ChatRequest,
+    ChatResponse,
+    RoutingResponse,
+)
 from nexusai.api.tenant_workspace import workspace_usage
 from nexusai.application.services.assistant import AssistantService
 from nexusai.application.services.intent_router import choose_route
+from nexusai.application.services.tool_agent import AgentMemoryTurn
 from nexusai.core.config import Settings
 from nexusai.core.exceptions import (
     ConversationConflictError,
+    InvalidInputError,
     ModelUnavailableError,
     NexusAIError,
 )
@@ -76,6 +86,7 @@ def _answer_once(
     payload: ChatRequest,
     *,
     history: tuple[dict[str, str], ...] = (),
+    agent_history: tuple[AgentMemoryTurn, ...] = (),
 ) -> ChatResponse:
 
     settings = cast(Settings, request.app.state.settings)
@@ -83,8 +94,6 @@ def _answer_once(
     cloud_settings = settings
 
     if payload.mode == "smart":
-        from nexusai.core.exceptions import InvalidInputError
-
         raise InvalidInputError("Smart routing must be resolved before dispatch.")
 
     if payload.auto_search and (
@@ -92,15 +101,11 @@ def _answer_once(
         or not cloud_settings.cloud_enabled
         or not cloud_settings.web_search_enabled
     ):
-        from nexusai.core.exceptions import InvalidInputError
-
         raise InvalidInputError(
             "Automatic search requires enabled cloud web intelligence."
         )
 
     if payload.save_research and payload.mode != "research":
-        from nexusai.core.exceptions import InvalidInputError
-
         raise InvalidInputError("Saving is only supported in Deep research mode.")
 
     if (
@@ -109,7 +114,6 @@ def _answer_once(
         or payload.mode == "agent_mcp"
     ):
         from nexusai.api.agent import answer_agent
-        from nexusai.core.exceptions import InvalidInputError
 
         if not cloud_settings.cloud_enabled:
             raise ModelUnavailableError("Agent mode requires cloud intelligence.")
@@ -117,11 +121,14 @@ def _answer_once(
             raise ModelUnavailableError("MCP connector is disabled.")
         if payload.document_id is not None or payload.page_number is not None:
             raise InvalidInputError("Agent tools do not access private documents.")
+        if agent_history:
+            return answer_agent(
+                payload, cloud_settings.cloud_model, history=agent_history
+            )
         return answer_agent(payload, cloud_settings.cloud_model)
 
     if payload.mode == "research":
         from nexusai.api.research import deep_research
-        from nexusai.core.exceptions import InvalidInputError
 
         if payload.document_id is not None or payload.page_number is not None:
             raise InvalidInputError("Deep research only uses public web evidence.")
@@ -129,7 +136,6 @@ def _answer_once(
 
     if payload.mode == "research_library":
         from nexusai.api.research import answer_saved_research
-        from nexusai.core.exceptions import InvalidInputError
 
         if payload.document_id is not None or payload.page_number is not None:
             raise InvalidInputError("Saved research does not use private documents.")
@@ -175,12 +181,30 @@ def _answer_once(
 
 def _answer(request: Request, payload: ChatRequest) -> ChatResponse:
     settings = cast(Settings, request.app.state.settings)
+    if payload.agent_memory and (
+        payload.conversation_id is None
+        or (payload.mode != "smart" and not is_agent_mode(payload.mode))
+    ):
+        raise InvalidInputError("Agent memory requires an agent conversation.")
+
+    memory = None
+    if payload.conversation_id is not None:
+        store, owner = memory_access(request)
+        identifier = str(payload.conversation_id)
+        conversation = store.get(owner, identifier)
+        if conversation.summary.revision >= MAX_TURNS:
+            raise ConversationConflictError()
+        memory = (store, owner, identifier, conversation)
+
     routing: RoutingResponse | None = None
     if payload.mode == "smart":
-        from nexusai.core.exceptions import InvalidInputError
-
         if payload.auto_search or payload.save_research:
             raise InvalidInputError("Smart routing cannot use explicit research flags.")
+        previous = (
+            previous_agent_mode(memory[3])
+            if payload.agent_memory and memory is not None
+            else None
+        )
         decision = choose_route(
             payload.question,
             document_selected=(
@@ -189,26 +213,24 @@ def _answer(request: Request, payload: ChatRequest) -> ChatResponse:
             cloud_enabled=settings.cloud_enabled,
             web_enabled=settings.web_search_enabled,
             mcp_enabled=settings.mcp_enabled,
+            previous_agent=(
+                previous
+                if previous == "agent_native" or previous == "agent_mcp"
+                else None
+            ),
         )
         routing = RoutingResponse(mode=decision.mode, reason=decision.reason)
-        # Browser-supplied previous questions cannot establish routing intent or
-        # expand the selected capability's context.
         payload = payload.model_copy(
             update={"mode": decision.mode, "previous_question": None}
         )
 
-    if payload.conversation_id is None:
+    if memory is None:
         result = _answer_once(request, payload)
         if routing is not None:
             result = result.model_copy(update={"routing": routing})
         return result
 
-    store, owner = memory_access(request)
-    identifier = str(payload.conversation_id)
-    conversation = store.get(owner, identifier)
-    if conversation.summary.revision >= MAX_TURNS:
-        raise ConversationConflictError()
-
+    store, owner, identifier, conversation = memory
     search_context = payload.mode == "web" or payload.auto_search
     cloud_context = (
         settings.cloud_enabled
@@ -222,7 +244,24 @@ def _answer(request: Request, payload: ChatRequest) -> ChatResponse:
         if cloud_context
         else ()
     )
-    result = _answer_once(request, payload, history=history)
+    if payload.agent_memory and is_agent_mode(payload.mode):
+        # Agent history is separate from the general/web context channel. It is
+        # never read for document, web, or other non-agent routes.
+        agent_history = agent_conversation_context(conversation, payload.mode)
+        result = _answer_once(request, payload, agent_history=agent_history)
+        if result.answered:
+            result = result.model_copy(
+                update={
+                    "agent_memory": AgentMemoryResponse(
+                        prior_turns=len(agent_history),
+                        prior_tool_results=sum(
+                            len(turn.tool_records) for turn in agent_history
+                        ),
+                    )
+                }
+            )
+    else:
+        result = _answer_once(request, payload, history=history)
     if routing is not None:
         result = result.model_copy(update={"routing": routing})
     store.append(
@@ -319,6 +358,7 @@ def chat_capabilities(request: Request) -> dict[str, bool]:
         "smart": True,
         "cloud_streaming": settings.cloud_enabled,
         "agent": settings.cloud_enabled,
+        "agent_memory": settings.cloud_enabled,
         "agent_native": settings.cloud_enabled,
         "agent_mcp": settings.cloud_enabled and settings.mcp_enabled,
         "documents": True,
@@ -389,6 +429,7 @@ def _can_stream_cloud(settings: Settings, payload: ChatRequest) -> bool:
         and payload.mode == "general"
         and not payload.auto_search
         and not payload.save_research
+        and not payload.agent_memory
         and payload.document_id is None
         and payload.page_number is None
     )

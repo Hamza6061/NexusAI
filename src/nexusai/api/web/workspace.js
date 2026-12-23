@@ -8,6 +8,7 @@ let chats = [];
 let active = null;
 let busy = false;
 let cloudStreaming = false;
+let agentMemoryAvailable = false;
 let liveController = null;
 let liveText = "";
 let liveFrame = null;
@@ -26,6 +27,7 @@ const workspace = NexusWorkspace.createClient({
         $("messages").replaceChildren();
         $("documents").replaceChildren();
         $("question").value = "";
+        $("agent-memory").checked = false;
         $("files").value = "";
         usageRevision++;
         $("usage-values").replaceChildren();
@@ -178,6 +180,7 @@ async function restoreConversations() {
                     elapsed_ms: turn.response.elapsed_ms,
                     research_saved: turn.response.research_saved,
                     routing: turn.response.routing,
+                    agent_memory: turn.response.agent_memory,
                     agent_steps: turn.response.agent_steps || [],
                     agent_model_calls: turn.response.agent_model_calls || 0
                 });
@@ -218,6 +221,7 @@ function current() {
 function newChat() {
     if (workspace.closed || busy) return;
     clearImage();
+    $("agent-memory").checked = false;
     updateNotice();
     const chat = {
         id: crypto.randomUUID(),
@@ -239,6 +243,7 @@ function history() {
         button.disabled = busy;
         button.onclick = () => {
             clearImage();
+            $("agent-memory").checked = false;
             updateNotice();
             active = chat.id;
             render();
@@ -401,11 +406,21 @@ function renderMessage(message) {
             document_intent: "My documents · document-related request",
             web_intent: "Web research · public search or recent news request",
             computation_intent: "AI agent · native calculation or statistics",
-            mcp_intent: "AI agent · MCP unit conversion"
+            mcp_intent: "AI agent · MCP unit conversion",
+            agent_followup: message.routing.mode === "agent_mcp"
+                ? "AI agent · MCP follow-up" : "AI agent · native tool follow-up"
         };
         const description = Object.hasOwn(routes, message.routing.reason)
             ? routes[message.routing.reason] : "Intelligent routing";
         node.append(element("p", "Routed to: " + description, "muted"));
+    }
+
+    if (message.agent_memory) {
+        const {prior_turns, prior_tool_results} = message.agent_memory;
+        const label = prior_turns > 0
+            ? `Agent memory: ${prior_turns} earlier turn(s) · ${prior_tool_results} completed tool result(s)`
+            : "Agent memory: new context saved";
+        node.append(element("p", label, "muted"));
     }
 
     if (message.agent_model_calls > 0) {
@@ -610,20 +625,31 @@ function updateNotice() {
         documents: "Document mode uses local retrieval. If cloud AI is enabled, selected excerpts go to the AI provider for answering, not to its search tools.",
         combined: "Combined research sends your current question to public web search. Selected document excerpts may go to the cloud AI provider separately, without web search tools. Avoid sensitive questions.",
         web: "Web research may send your question and recent web/automatic conversation turns to the AI provider and search engines. General-only and document history is excluded. Avoid sensitive information.",
-        smart: "Selects general chat, documents, public web search or read-only tools locally. A selected document takes priority. Public search requests may send your question and eligible web history to search providers. Avoid sensitive information. Use dedicated modes for combined or deep research.",
+        smart: "Selects general chat, documents, public web search or read-only tools locally. A selected document takes priority. Public search requests may send your question and eligible web history to search providers. General chat may reuse eligible general and web history. Avoid sensitive information. Use dedicated modes for combined or deep research.",
         auto: "Automatic web research may send your question and recent web/automatic conversation turns to the AI provider and search engines. General-only and document history is excluded. Avoid sensitive information.",
         research: "Deep research uses two public search passes (up to six search calls total) and a separate synthesis request. Saving is optional. Do not include sensitive information.",
         research_library: "Search saved research from the last 30 days using local semantic retrieval. Matching summaries go to the cloud model without web tools. No live refresh is performed.",
-        agent: "Uses your current question and up to three local calculation or statistics tool attempts, with up to four paid cloud model calls. No files, web search or prior chat context are sent.",
-        agent_native: "Native function calling uses up to three read-only local calculation or statistics attempts and four paid cloud calls. No files, web search or prior chat context are sent.",
-        agent_mcp: "Uses native tools and the bundled read-only MCP unit converter. Up to three tool attempts and four paid cloud calls. Only validated conversion arguments go to the local MCP process; no files, web search or prior chat context are sent.",
+        agent: "Uses your current question and up to three local calculation or statistics tool attempts, with up to four paid cloud model calls. No files or web search. Prior agent context is sent only when agent memory is enabled.",
+        agent_native: "Native function calling uses up to three read-only local calculation or statistics attempts and four paid cloud calls. No files or web search. Prior agent context is sent only when agent memory is enabled.",
+        agent_mcp: "Uses native tools and the bundled read-only MCP unit converter. Up to three tool attempts and four paid cloud calls. Only validated conversion arguments go to the local MCP process; no files or web search. Prior agent context is sent only when agent memory is enabled.",
         general: "General cloud chat may send recent general and web conversation context to the AI provider, without web tools. AI answers may contain errors."
     };
     $("save-research-label").hidden = mode !== "research";
     if (mode !== "research") $("save-research").checked = false;
+    const agentMode = ["smart", "agent", "agent_native", "agent_mcp"].includes(mode);
+    $("agent-memory-label").hidden = !agentMode || !agentMemoryAvailable;
+    $("agent-memory").disabled = !$("server-memory").checked || !agentMemoryAvailable;
+    if ($("agent-memory").disabled) $("agent-memory").checked = false;
     $("notice").textContent = workspace.isolated && mode === "vision"
         ? "Image pixels and your question go to the cloud model, without web tools. Image turns are not persisted in your account. Avoid sensitive images."
         : notices[mode] || notices.general;
+    if (agentMode && agentMemoryAvailable) {
+        if ($("agent-memory").checked) {
+            $("notice").textContent += " Agent memory sends up to four previous opted-in same-mode agent turns and completed tool results from this conversation to the cloud model, increasing input token use. Avoid sensitive information.";
+        } else if (!$("server-memory").checked) {
+            $("notice").textContent += " Enable server memory to use agent memory.";
+        }
+    }
 }
 
 $("chat-form").onsubmit = async event => {
@@ -639,6 +665,8 @@ $("chat-form").onsubmit = async event => {
         return;
     }
     const saveResearch = mode === "research" && $("save-research").checked;
+    const useAgentMemory = ["smart", "agent", "agent_native", "agent_mcp"].includes(mode)
+        && agentMemoryAvailable && $("server-memory").checked && $("agent-memory").checked;
     const documentId = ["documents", "combined", "smart"].includes(mode)
         ? $("documents").value : "";
 
@@ -696,6 +724,7 @@ $("chat-form").onsubmit = async event => {
             if ($("server-memory").checked) {
                 headers = await ensureConversation(chat);
                 payload.conversation_id = chat.server_id;
+                if (useAgentMemory) payload.agent_memory = true;
             }
 
             if (saveResearch) {
@@ -738,6 +767,7 @@ $("chat-form").onsubmit = async event => {
             elapsed_ms: result.elapsed_ms,
             research_saved: result.research_saved,
             routing: result.routing,
+            agent_memory: result.agent_memory,
             agent_steps: result.agent_steps || [],
             agent_model_calls: result.agent_model_calls || 0
         });
@@ -790,6 +820,7 @@ $("files").onchange = async event => {
 };
 
 $("mode").onchange = updateNotice;
+$("agent-memory").onchange = updateNotice;
 $("clear-research").onclick = async () => {
     if (busy || !confirm("Delete all saved research in this workspace? Chat history is not affected.")) return;
     if (!workspace.isolated && !localStorage.getItem(researchKey)) {
@@ -847,6 +878,7 @@ $("server-memory").onchange = async () => {
         try {
             memoryHeaders(true);
             save();
+            updateNotice();
             $("notice").textContent = "New successful turns will be saved locally on the server. Earlier chats are not uploaded.";
         } catch (error) {
             $("server-memory").checked = false;
@@ -872,6 +904,7 @@ $("server-memory").onchange = async () => {
         $("server-memory").disabled = false;
         $("send").disabled = false;
         render();
+        updateNotice();
     }
 };
 
@@ -984,11 +1017,17 @@ async function initializeWorkspace() {
         });
         api("/api/v1/chat/capabilities").then(capabilities => {
             cloudStreaming = capabilities.cloud_streaming === true;
+            agentMemoryAvailable = capabilities.agent_memory === true;
             $("mode").querySelector('option[value="agent"]').disabled = capabilities.agent !== true;
             $("mode").querySelector('option[value="agent_native"]').disabled = capabilities.agent_native !== true;
             $("mode").querySelector('option[value="agent_mcp"]').disabled = capabilities.agent_mcp !== true;
             $("account-link").hidden = !workspace.isolated && capabilities.private_accounts !== true;
-        }).catch(() => { cloudStreaming = false; });
+            updateNotice();
+        }).catch(() => {
+            cloudStreaming = false;
+            agentMemoryAvailable = false;
+            updateNotice();
+        });
 
         await loadLibrary();
         await restoreConversations();

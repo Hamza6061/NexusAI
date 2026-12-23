@@ -3,6 +3,8 @@
 from typing import Literal
 from uuid import UUID
 
+from pydantic import Field
+
 from nexusai.api.schemas.intelligence import (
     AttributeResponse,
     GenerationResponse,
@@ -28,6 +30,7 @@ class ChatRequest(QuestionRequest):
     save_research: bool = False
     auto_search: bool = False
     conversation_id: UUID | None = None
+    agent_memory: bool = False
 
 
 class ChatCitationResponse(AttributeResponse):
@@ -58,6 +61,11 @@ class AgentStepResponse(AttributeResponse):
     status: Literal["completed", "rejected"]
 
 
+class AgentMemoryResponse(AttributeResponse):
+    prior_turns: int = Field(ge=0, le=4)
+    prior_tool_results: int = Field(ge=0, le=12)
+
+
 class RoutingResponse(AttributeResponse):
     mode: RoutedMode
     reason: RoutingReason
@@ -82,3 +90,4 @@ class ChatResponse(AttributeResponse):
     agent_steps: tuple[AgentStepResponse, ...] = ()
     agent_model_calls: int = 0
     routing: RoutingResponse | None = None
+    agent_memory: AgentMemoryResponse | None = None

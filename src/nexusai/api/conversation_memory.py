@@ -1,7 +1,7 @@
 """Local conversation access and bounded cloud context construction."""
 
 from hashlib import sha256
-from typing import cast
+from typing import Literal, TypeGuard, cast
 from uuid import UUID
 
 from fastapi import Request
@@ -9,11 +9,20 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from nexusai.api.schemas.assistant import ChatResponse
 from nexusai.api.tenant_workspace import workspace_context
+from nexusai.application.services.tool_agent import (
+    MAX_AGENT_MEMORY_BYTES,
+    MAX_AGENT_MEMORY_TURNS,
+    MAX_TOOL_STEPS,
+    AgentMemoryTurn,
+    ToolStep,
+    agent_memory_size,
+)
 from nexusai.core.config import Settings
 from nexusai.core.exceptions import MemoryAccessError
 from nexusai.infrastructure.repositories.conversation_store import (
     Conversation,
     SQLiteConversationStore,
+    StoredTurn,
 )
 
 MAX_CONTEXT_CHARACTERS = 6000
@@ -130,3 +139,72 @@ def conversation_context(
         remaining -= size
         selected.append({"question": question, "answer": answer})
     return tuple(reversed(selected))
+
+
+AgentMode = Literal["agent", "agent_native", "agent_mcp"]
+
+
+def is_agent_mode(mode: str) -> TypeGuard[AgentMode]:
+    return mode in {"agent", "agent_native", "agent_mcp"}
+
+
+def _eligible_agent_response(turn: StoredTurn, mode: AgentMode) -> ChatResponse | None:
+    # The response marker is written only by the authenticated server on an
+    # opted-in turn. Absence means legacy/stateless, never reusable.
+    if turn.mode != mode or turn.document_id is not None or turn.cloud_context:
+        return None
+    response = ChatResponse.model_validate_json(turn.response_json)
+    if (
+        response.mode != mode
+        or not response.answered
+        or response.status != "answered"
+        or response.agent_memory is None
+        or response.citations
+        or response.web_results
+    ):
+        return None
+    return response
+
+
+def previous_agent_mode(conversation: Conversation) -> AgentMode | None:
+    """Consider only the immediately preceding eligible agent turn."""
+    if not conversation.turns:
+        return None
+    turn = conversation.turns[-1]
+    mode = turn.mode
+    if is_agent_mode(mode) and _eligible_agent_response(turn, mode) is not None:
+        return mode
+    return None
+
+
+def agent_conversation_context(
+    conversation: Conversation, mode: AgentMode
+) -> tuple[AgentMemoryTurn, ...]:
+    """Bound a contiguous same-mode, opted-in suffix of the conversation.
+
+    An intervening non-agent, stateless, or differently scoped turn ends the
+    chain. Keep only completed local tool records, not rejected arguments or
+    opaque provider protocol state. Never use client-provided previous_question.
+    """
+    selected: tuple[AgentMemoryTurn, ...] = ()
+    for turn in reversed(conversation.turns):
+        if len(selected) >= MAX_AGENT_MEMORY_TURNS:
+            break
+        response = _eligible_agent_response(turn, mode)
+        if response is None:
+            break
+        records = tuple(
+            ToolStep(step.tool, step.arguments, step.result, step.status)
+            for step in response.agent_steps[:MAX_TOOL_STEPS]
+            if step.status == "completed"
+            and (step.tool != "convert_units" or mode == "agent_mcp")
+        )
+        # Prefer intact, recent tool evidence; do not split JSON results.
+        candidate = (
+            AgentMemoryTurn(turn.question[:1000], response.answer[:1500], records),
+            *selected,
+        )
+        if agent_memory_size(candidate) > MAX_AGENT_MEMORY_BYTES:
+            break
+        selected = candidate
+    return selected

@@ -19,8 +19,10 @@ A rejected calculation consumes an attempt and may be corrected within budget.
 With provider storage disabled, a request replays its own earlier output items
 and encrypted reasoning payload (if returned), in order. This temporary
 protocol state is bounded and never recorded in the conversation or trace.
-Only the current question and its tool loop are submitted; no prior conversation,
-private documents, web search, or remote tools are attached. The stable trace
+By default only the current question and its tool loop are submitted.
+[Opt-in agent conversation memory](agent-conversation-memory.md) can supply
+prior same-mode agent records as data, never prior protocol state. Private
+documents, web search and remote tools are not attached. The stable trace
 contains only actual local arguments, status and results. The final answer
 is still model-generated and may be inaccurate.
 

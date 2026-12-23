@@ -28,8 +28,10 @@ symbolic-math or financial-precision engine.
 
 ## Privacy and operating limits
 
-Only the current question and bounded tool records are supplied to the model.
-There is no implicit conversation history, document retrieval, image attachment,
+By default only the current question and bounded tool records are supplied to
+the model. [Opt-in agent conversation memory](agent-conversation-memory.md)
+can additionally supply eligible same-mode turns. There is no implicit
+conversation history, document retrieval, image attachment,
 web search, shell execution, filesystem access, MCP connection or external
 side effect. The mode itself is the user's opt-in to computation. If server
 memory is enabled, the complete answer and trace are stored in that account's

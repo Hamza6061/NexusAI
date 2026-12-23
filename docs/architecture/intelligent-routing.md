@@ -1,9 +1,11 @@
 # Intelligent routing (Milestone 48)
 
 Intelligent routing is an optional mode of the existing assistant. A deterministic
-local intent classifier selects an existing capability before generation, metering
-or conversation context construction. It never calls a classification model,
-loads documents, or sends conversation history to a router.
+local intent classifier selects an existing capability before model generation
+and provider-call metering. It never calls a classification model,
+loads documents, or sends conversation text to a router. With explicit agent
+memory consent, the immediately preceding eligible agent mode can guide a
+referential follow-up. See [agent conversation memory](agent-conversation-memory.md).
 
 ## Routing policy
 
@@ -13,8 +15,9 @@ loads documents, or sends conversation history to a router.
 | 2 | Explicit MCP or native calculator request (if enabled) | MCP or native agent |
 | 3 | Explicit public search or latest/recent news request (if enabled) | Web research |
 | 4 | Recognised unit conversion (MCP enabled) | MCP agent |
-| 5 | Recognised numerical calculation (cloud enabled) | Native agent |
-| 6 | Other/ambiguous questions | General conversation |
+| 5 | Opted-in native/MCP agent follow-up | Previous eligible agent mode |
+| 6 | Recognised numerical calculation (cloud enabled) | Native agent |
+| 7 | Other/ambiguous questions | General conversation |
 
 The route is resolved once. Explicit unavailable tools or search return the existing
 capability error instead of silently pretending to have used them. Other numerical
@@ -29,8 +32,8 @@ or accesses images; these remain explicit modes. It never passes browser-provide
 previous-question hints. Existing account boundaries, quota accounting and tool
 limits still apply. Web history is filtered by the existing web-only policy;
 general requests may reuse eligible general and web turns; agents receive no
-prior conversation history. General or document answers may use the configured
-model provider; users must not assume that local classification implies all
+prior conversation history unless agent memory is explicitly enabled. General
+or document answers may use the configured model provider; users must not assume that local classification implies all
 answer generation is local.
 
 ## Contract
