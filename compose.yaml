@@ -20,6 +20,7 @@ services:
       NEXUSAI_DEBUG: "false"
       NEXUSAI_DATA_DIR: /app/data
       NEXUSAI_CLOUD_ENABLED: "true"
+      NEXUSAI_MCP_ENABLED: "${NEXUSAI_MCP_ENABLED:-false}"
       NEXUSAI_CLOUD_MODEL: "${NEXUSAI_CLOUD_MODEL:-gpt-6.2-sol}"
       NEXUSAI_WEB_SEARCH_ENABLED: "true"
       NEXUSAI_PRIVATE_ACCOUNTS_ENABLED: "true"

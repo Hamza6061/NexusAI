@@ -32,8 +32,9 @@ endpoint and returns no account data or secrets. Descriptors use the MCP-style
 name, description, inputSchema and read-only annotation conventions. Annotations
 are descriptive, not an authorization mechanism. This endpoint is NOT an MCP
 server or client: it implements no MCP session, transport or invocation API.
-External connectors, arbitrary executable tools, files and shell commands
-remain unavailable. The registry is static, with server-side validation.
+Arbitrary external connectors, executable tools, files and shell commands
+remain unavailable. Milestone 47 adds a separate opt-in mode for the bundled
+read-only [MCP unit connector](mcp-unit-connector.md). The registry is static, with server-side validation.
 
 Every native turn goes through the existing usage reservation and settlement
 path. The reservation counts serialized input and function schemas;

@@ -335,6 +335,7 @@ class OpenAIResponsesModel:
         system_prompt: str,
         input_items: list[dict[str, object]],
         allow_tool: bool,
+        include_mcp: bool = False,
     ) -> NativeToolTurn:
         """Run one metered native function turn, without remote tools or web."""
         started = perf_counter()
@@ -347,7 +348,7 @@ class OpenAIResponsesModel:
                 "reasoning": {"effort": "low"},
                 "include": ["reasoning.encrypted_content"],
                 "max_output_tokens": 4000,
-                "tools": provider_tools(),
+                "tools": provider_tools(include_mcp=include_mcp),
                 "tool_choice": "auto" if allow_tool else "none",
                 "parallel_tool_calls": False,
             }
@@ -387,7 +388,7 @@ class OpenAIResponsesModel:
                 if (
                     not allow_tool
                     or requested is not None
-                    or not is_tool_name(name)
+                    or not is_tool_name(name, include_mcp=include_mcp)
                     or not isinstance(call_id, str)
                     or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", call_id) is None
                     or not isinstance(arguments, str)

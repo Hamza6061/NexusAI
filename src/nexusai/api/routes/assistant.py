@@ -97,12 +97,18 @@ def _answer_once(
 
         raise InvalidInputError("Saving is only supported in Deep research mode.")
 
-    if payload.mode == "agent" or payload.mode == "agent_native":
+    if (
+        payload.mode == "agent"
+        or payload.mode == "agent_native"
+        or payload.mode == "agent_mcp"
+    ):
         from nexusai.api.agent import answer_agent
         from nexusai.core.exceptions import InvalidInputError
 
         if not cloud_settings.cloud_enabled:
             raise ModelUnavailableError("Agent mode requires cloud intelligence.")
+        if payload.mode == "agent_mcp" and not cloud_settings.mcp_enabled:
+            raise ModelUnavailableError("MCP connector is disabled.")
         if payload.document_id is not None or payload.page_number is not None:
             raise InvalidInputError("Agent tools do not access private documents.")
         return answer_agent(payload, cloud_settings.cloud_model)
@@ -280,6 +286,7 @@ def chat_capabilities(request: Request) -> dict[str, bool]:
         "cloud_streaming": settings.cloud_enabled,
         "agent": settings.cloud_enabled,
         "agent_native": settings.cloud_enabled,
+        "agent_mcp": settings.cloud_enabled and settings.mcp_enabled,
         "documents": True,
         "web": settings.web_search_enabled,
         "combined": settings.web_search_enabled,
@@ -291,9 +298,10 @@ def chat_capabilities(request: Request) -> dict[str, bool]:
 
 @router.get("/chat/tools")
 def chat_tools(request: Request, response: Response) -> dict[str, object]:
-    """Discover the built-in read-only tools; no remote connectors are exposed."""
+    """Discover approved read-only tools; no remote connectors are exposed."""
     from nexusai.application.services.tool_agent import MAX_TOOL_STEPS
     from nexusai.domain.interfaces.tool_model import tool_catalog
+    from nexusai.mcp_units import CONNECTOR_ID, PROTOCOL_VERSION
 
     _check_local_request(request)
     response.headers["Cache-Control"] = "no-store"
@@ -301,9 +309,22 @@ def chat_tools(request: Request, response: Response) -> dict[str, object]:
     return {
         "enabled": settings.cloud_enabled,
         "external_connectors_enabled": False,
+        "mcp_enabled": settings.cloud_enabled and settings.mcp_enabled,
+        "mcp_connector": (
+            {
+                "id": CONNECTOR_ID,
+                "transport": "stdio",
+                "protocol_version": PROTOCOL_VERSION,
+                "tools": ["convert_units"],
+            }
+            if settings.cloud_enabled and settings.mcp_enabled
+            else None
+        ),
         "max_tool_attempts": MAX_TOOL_STEPS,
         "max_model_calls": MAX_TOOL_STEPS + 1,
-        "tools": tool_catalog(),
+        "tools": tool_catalog(
+            include_mcp=settings.cloud_enabled and settings.mcp_enabled
+        ),
     }
 
 

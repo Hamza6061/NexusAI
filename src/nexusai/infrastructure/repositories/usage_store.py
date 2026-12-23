@@ -117,7 +117,7 @@ def _text_bytes(payload: dict[str, object]) -> int:
         return size + len(value.encode("utf-8"))
     if not isinstance(value, list):
         raise UsageUnavailableError("Unsupported metered input.")
-    if payload.get("tools") == provider_tools():
+    if payload.get("tools") in (provider_tools(), provider_tools(include_mcp=True)):
         # Charge every byte of the bounded native history and tool descriptors,
         # including opaque reasoning replay. This is deliberately conservative.
         if not 1 <= len(value) <= 64 or any(
@@ -288,7 +288,9 @@ class SQLiteUsageLedger:
             raise UsageUnavailableError("Missing bounded output allowance.")
         tools = payload.get("tools")
         web_calls = 0
-        if tools == provider_tools():
+        if tools in (provider_tools(), provider_tools(include_mcp=True)):
+            if tools == provider_tools(include_mcp=True) and not config.mcp_enabled:
+                raise UsageUnavailableError("MCP connector is disabled.")
             if (
                 payload.get("parallel_tool_calls") is not False
                 or payload.get("tool_choice") not in ("auto", "none")

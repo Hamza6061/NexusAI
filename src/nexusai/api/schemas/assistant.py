@@ -18,6 +18,7 @@ ChatMode = Literal[
     "research_library",
     "agent",
     "agent_native",
+    "agent_mcp",
 ]
 
 
@@ -50,7 +51,7 @@ class WebResultResponse(AttributeResponse):
 
 
 class AgentStepResponse(AttributeResponse):
-    tool: Literal["calculate", "describe_numbers"]
+    tool: Literal["calculate", "describe_numbers", "convert_units"]
     arguments: str
     result: str
     status: Literal["completed", "rejected"]

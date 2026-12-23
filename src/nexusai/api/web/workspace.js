@@ -401,7 +401,7 @@ function renderMessage(message) {
         for (const step of steps) {
             const card = element("div", undefined, "agent-step");
             card.append(element("strong",
-                `${step.tool} · ${step.status === "completed" ? "Completed" : "Rejected"}`));
+                `${step.tool === "convert_units" ? "MCP · convert_units" : step.tool} · ${step.status === "completed" ? "Completed" : "Rejected"}`));
             card.append(element("pre", step.arguments));
             card.append(element("pre", step.result));
             details.append(card);
@@ -600,6 +600,7 @@ function updateNotice() {
         research_library: "Search saved research from the last 30 days using local semantic retrieval. Matching summaries go to the cloud model without web tools. No live refresh is performed.",
         agent: "Uses your current question and up to three local calculation or statistics tool attempts, with up to four paid cloud model calls. No files, web search or prior chat context are sent.",
         agent_native: "Native function calling uses up to three read-only local calculation or statistics attempts and four paid cloud calls. No files, web search or prior chat context are sent.",
+        agent_mcp: "Uses native tools and the bundled read-only MCP unit converter. Up to three tool attempts and four paid cloud calls. Only validated conversion arguments go to the local MCP process; no files, web search or prior chat context are sent.",
         general: "General cloud chat may send recent general and web conversation context to the AI provider, without web tools. AI answers may contain errors."
     };
     $("save-research-label").hidden = mode !== "research";
@@ -672,7 +673,7 @@ $("chat-form").onsubmit = async event => {
             if (documentId && ["documents", "combined"].includes(mode)) {
                 payload.document_id = documentId;
             }
-            if (previous && !["web", "auto", "combined", "research", "research_library", "agent", "agent_native"].includes(mode)) {
+            if (previous && !["web", "auto", "combined", "research", "research_library", "agent", "agent_native", "agent_mcp"].includes(mode)) {
                 payload.previous_question = previous.text.slice(0, 400);
             }
             let headers = {"Content-Type": "application/json"};
@@ -968,6 +969,7 @@ async function initializeWorkspace() {
             cloudStreaming = capabilities.cloud_streaming === true;
             $("mode").querySelector('option[value="agent"]').disabled = capabilities.agent !== true;
             $("mode").querySelector('option[value="agent_native"]').disabled = capabilities.agent_native !== true;
+            $("mode").querySelector('option[value="agent_mcp"]').disabled = capabilities.agent_mcp !== true;
             $("account-link").hidden = !workspace.isolated && capabilities.private_accounts !== true;
         }).catch(() => { cloudStreaming = false; });
 

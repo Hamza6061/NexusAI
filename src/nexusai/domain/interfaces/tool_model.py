@@ -4,8 +4,9 @@ from dataclasses import dataclass
 from typing import Literal, Protocol, TypeGuard
 
 from nexusai.domain.interfaces.language_model import GenerationResult
+from nexusai.mcp_units import TOOL_NAME, descriptor
 
-ToolName = Literal["calculate", "describe_numbers"]
+ToolName = Literal["calculate", "describe_numbers", "convert_units"]
 MAX_NATIVE_INPUT_BYTES = 256_000
 MAX_NATIVE_OUTPUT_BYTES = 128_000
 
@@ -51,13 +52,16 @@ TOOLS = (
 )
 
 
-def is_tool_name(value: object) -> TypeGuard[ToolName]:
-    return isinstance(value, str) and any(value == tool.name for tool in TOOLS)
+def is_tool_name(value: object, *, include_mcp: bool = False) -> TypeGuard[ToolName]:
+    return isinstance(value, str) and (
+        any(value == tool.name for tool in TOOLS)
+        or (include_mcp and value == TOOL_NAME)
+    )
 
 
-def provider_tools() -> list[dict[str, object]]:
+def provider_tools(*, include_mcp: bool = False) -> list[dict[str, object]]:
     """Create fresh strict function schemas; the execution layer checks bounds."""
-    return [
+    result: list[dict[str, object]] = [
         {
             "type": "function",
             "name": tool.name,
@@ -67,11 +71,23 @@ def provider_tools() -> list[dict[str, object]]:
         }
         for tool in TOOLS
     ]
+    if include_mcp:
+        tool = descriptor()
+        result.append(
+            {
+                "type": "function",
+                "name": tool["name"],
+                "description": tool["description"],
+                "parameters": tool["inputSchema"],
+                "strict": True,
+            }
+        )
+    return result
 
 
-def tool_catalog() -> list[dict[str, object]]:
-    """Describe local tools without granting execution or connector access."""
-    return [
+def tool_catalog(*, include_mcp: bool = False) -> list[dict[str, object]]:
+    """Describe approved tools without granting invocation access."""
+    result: list[dict[str, object]] = [
         {
             "name": tool.name,
             "description": tool.description,
@@ -85,6 +101,9 @@ def tool_catalog() -> list[dict[str, object]]:
         }
         for tool in TOOLS
     ]
+    if include_mcp:
+        result.append(descriptor())
+    return result
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,4 +130,5 @@ class NativeToolModel(Protocol):
         system_prompt: str,
         input_items: list[dict[str, object]],
         allow_tool: bool,
+        include_mcp: bool = False,
     ) -> NativeToolTurn: ...

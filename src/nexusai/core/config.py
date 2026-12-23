@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     debug: bool = False
 
     cloud_enabled: bool = False
+    # Explicit operator opt-in to the bundled MCP stdio connector only.
+    mcp_enabled: bool = False
     cloud_model: Literal["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"] = "gpt-6.2-sol"
 
     api_host: str = "127.0.0.1"

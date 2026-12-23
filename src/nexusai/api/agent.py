@@ -3,6 +3,7 @@
 from nexusai.api.schemas.assistant import ChatRequest, ChatResponse
 from nexusai.application.services.tool_agent import run_agent, run_native_agent
 from nexusai.infrastructure.llms.openai_responses import OpenAIResponsesModel
+from nexusai.infrastructure.mcp_client import convert_units
 
 
 def answer_agent(payload: ChatRequest, model_name: str) -> ChatResponse:
@@ -10,11 +11,12 @@ def answer_agent(payload: ChatRequest, model_name: str) -> ChatResponse:
     # Only the current question is passed; no private retrieval or conversation
     # history is implicitly included in the tool protocol.
     model = OpenAIResponsesModel(model=model_name)
-    result = (
-        run_native_agent(model, payload.question)
-        if payload.mode == "agent_native"
-        else run_agent(model, payload.question)
-    )
+    if payload.mode == "agent_mcp":
+        result = run_native_agent(model, payload.question, mcp_tool=convert_units)
+    elif payload.mode == "agent_native":
+        result = run_native_agent(model, payload.question)
+    else:
+        result = run_agent(model, payload.question)
     return ChatResponse.model_validate(
         {
             "mode": payload.mode,
