@@ -89,6 +89,19 @@ def _answer_once(
 
         return answer_cloud(payload, cloud_settings.cloud_model, history=history)
 
+    if cloud_settings.cloud_enabled and payload.mode == "combined":
+        from nexusai.api.cloud_chat import answer_combined
+        from nexusai.core.exceptions import ExternalSearchUnavailableError
+
+        if not cloud_settings.web_search_enabled:
+            raise ExternalSearchUnavailableError("External search is disabled.")
+
+        return answer_combined(
+            payload,
+            get_rag_service(request),
+            cloud_settings.cloud_model,
+        )
+
     service = AssistantService(
         rag=get_rag_service(request),
         web_provider=(SearxngSearchProvider() if settings.web_search_enabled else None),
@@ -99,6 +112,7 @@ def _answer_once(
         mode=payload.mode,
         top_k=payload.top_k,
         document_id=payload.document_id,
+        page_number=payload.page_number,
         previous_question=payload.previous_question,
     )
 

@@ -853,3 +853,202 @@ def test_chat_rejects_cross_origin(client):
     )
 
     assert response.status_code == 403
+
+
+@pytest.mark.parametrize(
+    ("mode", "page_number", "synthesis", "expected_status", "calls_expected"),
+    [
+        ("documents", 1, "The private value is 7482 [S1].", "answered", 1),
+        ("documents", 2, "", "insufficient_evidence", 0),
+        (
+            "combined",
+            1,
+            "The private value is 7482 [S1]. Public research says 91 [W1].",
+            "answered",
+            2,
+        ),
+        ("combined", 1, "Invented evidence [W999].", "invalid_citations", 2),
+        ("combined", 2, "", "answered", 1),
+        (
+            "combined",
+            1,
+            "The available sources do not contain sufficient evidence to answer this question.",
+            "insufficient_evidence",
+            2,
+        ),
+    ],
+)
+def test_cloud_knowledge_modes(
+    monkeypatch,
+    tmp_path,
+    mode,
+    page_number,
+    synthesis,
+    expected_status,
+    calls_expected,
+):
+    import json
+
+    import httpx
+
+    from nexusai.api import cloud_chat
+    from nexusai.infrastructure.llms import openai_responses
+
+    model_class = openai_responses.OpenAIResponsesModel
+    calls = []
+    question = "What are the research values?"
+    private_text = "Internal project PRIVATE_EVIDENCE_7482 records value 7482."
+
+    def handler(request):
+        body = json.loads(request.content)
+        calls.append(body)
+        assert body["store"] is False
+        if body.get("tools"):
+            assert body["input"] == question
+            assert body["tool_choice"] == "required"
+            assert "PRIVATE_EVIDENCE_7482" not in request.content.decode()
+            assert "PRIVATE_PREVIOUS" not in request.content.decode()
+            output = [
+                {"type": "web_search_call"},
+                {
+                    "type": "message",
+                    "content": [
+                        {
+                            "type": "output_text",
+                            "text": "Public research says 91.",
+                            "annotations": [
+                                {
+                                    "type": "url_citation",
+                                    "title": "Public research",
+                                    "url": "https://example.org/research",
+                                }
+                            ],
+                        }
+                    ],
+                },
+            ]
+        else:
+            assert "tool_choice" not in body
+            assert private_text in body["input"]
+            assert "PRIVATE_PREVIOUS" in body["input"]
+            if mode == "combined":
+                prompt = json.loads(body["input"])
+                assert prompt["external_research"]["sources"][0]["source_id"] == "W1"
+                assert (
+                    "Public research says 91" in prompt["external_research"]["summary"]
+                )
+                assert prompt["internal_sources"][0]["source_id"] == "S1"
+            output = [
+                {
+                    "type": "message",
+                    "content": [{"type": "output_text", "text": synthesis}],
+                }
+            ]
+        return httpx.Response(
+            200,
+            json={
+                "status": "completed",
+                "model": "gpt-6.2-sol",
+                "output": output,
+                "usage": {"input_tokens": 20, "output_tokens": 10},
+            },
+        )
+
+    def cloud_factory(**kwargs):
+        return model_class(
+            api_key="test-key",
+            transport=httpx.MockTransport(handler),
+            **kwargs,
+        )
+
+    monkeypatch.setattr(openai_responses, "OpenAIResponsesModel", cloud_factory)
+    monkeypatch.setattr(cloud_chat, "OpenAIResponsesModel", cloud_factory)
+
+    def runtime_factory(**kwargs):
+        assert isinstance(kwargs["language_model"], model_class)
+        return create_rag_service(embedding_model=FakeEmbedding(), **kwargs)
+
+    monkeypatch.setattr("nexusai.bootstrap.create_rag_service", runtime_factory)
+
+    app = create_app(
+        Settings(
+            environment="testing",
+            data_dir=tmp_path,
+            cloud_enabled=True,
+            web_search_enabled=True,
+            cloud_model="gpt-6.2-sol",
+        )
+    )
+
+    with TestClient(app) as client:
+        uploaded = upload(client, content=private_text.encode())
+        assert uploaded.status_code == 201
+        document_id = uploaded.json()["document"]["document_id"]
+        assert not calls
+        response = client.post(
+            "/api/v1/chat",
+            json={
+                "question": question,
+                "previous_question": "PRIVATE_PREVIOUS",
+                "mode": mode,
+                "document_id": document_id,
+                "page_number": page_number,
+            },
+        )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["mode"] == mode
+    assert result["status"] == expected_status
+    assert len(calls) == calls_expected
+
+    if calls_expected:
+        assert result["generation"]["input_tokens"] == 20 * calls_expected
+        assert result["generation"]["output_tokens"] == 10 * calls_expected
+    else:
+        assert result["generation"] is None
+
+    if expected_status == "answered":
+        expected_kinds = (
+            {"document"}
+            if mode == "documents"
+            else {"document", "web"}
+            if page_number == 1
+            else {"web"}
+        )
+        assert {source["kind"] for source in result["citations"]} == expected_kinds
+        if mode == "combined":
+            assert all(
+                not source["text"]
+                for source in result["citations"]
+                if source["kind"] == "web"
+            )
+        if page_number == 2:
+            assert "No relevant internal document evidence" in result["answer"]
+    else:
+        assert not result["citations"]
+        assert not result["answered"]
+        assert "W999" not in result["answer"]
+
+
+def test_cloud_combined_requires_enabled_web(tmp_path):
+    def unexpected_runtime():
+        raise AssertionError("Disabled web research must not initialize the engine.")
+
+    app = create_app(
+        Settings(
+            environment="testing",
+            data_dir=tmp_path,
+            cloud_enabled=True,
+            web_search_enabled=False,
+        ),
+        rag_factory=unexpected_runtime,
+    )
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/v1/chat",
+            json={"question": "Research AI.", "mode": "combined"},
+        )
+
+    assert response.status_code == 503

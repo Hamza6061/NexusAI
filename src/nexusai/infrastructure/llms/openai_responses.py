@@ -63,7 +63,7 @@ class OpenAIResponsesModel:
 
     @property
     def model_key(self) -> str:
-        return f"openai:{self._model}"
+        return self._model
 
     def generate(
         self,
@@ -71,10 +71,15 @@ class OpenAIResponsesModel:
         system_prompt: str,
         user_prompt: str,
     ) -> GenerationResult:
-        return self.complete(
+        result = self.complete(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
         ).generation
+
+        if result.model_key != self.model_key:
+            raise ModelUnavailableError("Unexpected cloud generation model.")
+
+        return result
 
     def complete(
         self,

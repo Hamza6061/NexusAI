@@ -212,6 +212,7 @@ class AssistantService:
         mode: ChatMode = "general",
         top_k: int = 5,
         document_id: UUID | None = None,
+        page_number: int | None = None,
         previous_question: str | None = None,
     ) -> AssistantResult:
 
@@ -240,6 +241,7 @@ class AssistantService:
                 question,
                 top_k=top_k,
                 document_id=document_id,
+                page_number=page_number,
                 previous_question=previous_question,
             )
 
@@ -297,6 +299,7 @@ class AssistantService:
                 question,
                 top_k=top_k,
                 document_id=document_id,
+                page_number=page_number,
             )
 
             context = self.rag.context_builder.build(

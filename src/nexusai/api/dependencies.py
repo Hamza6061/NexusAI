@@ -33,13 +33,28 @@ class RagRuntime:
                 if self._factory is None:
                     from nexusai.bootstrap import create_rag_service
 
-                    self._service = create_rag_service(
-                        database_path=(
-                            self._settings.data_dir / "database" / "nexusai.sqlite3"
-                        ),
-                        device="cpu",
-                        hybrid_retrieval=self._settings.hybrid_retrieval,
+                    database_path = (
+                        self._settings.data_dir / "database" / "nexusai.sqlite3"
                     )
+                    if self._settings.cloud_enabled:
+                        from nexusai.infrastructure.llms.openai_responses import (
+                            OpenAIResponsesModel,
+                        )
+
+                        self._service = create_rag_service(
+                            database_path=database_path,
+                            device="cpu",
+                            hybrid_retrieval=self._settings.hybrid_retrieval,
+                            language_model=OpenAIResponsesModel(
+                                model=self._settings.cloud_model,
+                            ),
+                        )
+                    else:
+                        self._service = create_rag_service(
+                            database_path=database_path,
+                            device="cpu",
+                            hybrid_retrieval=self._settings.hybrid_retrieval,
+                        )
                 else:
                     self._service = self._factory()
 

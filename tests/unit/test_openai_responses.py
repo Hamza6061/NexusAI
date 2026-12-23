@@ -128,3 +128,53 @@ def test_missing_credentials(monkeypatch):
 
     with pytest.raises(ModelUnavailableError):
         OpenAIResponsesModel()
+
+
+def test_generation_preserves_configured_model_identity():
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={
+                "status": "completed",
+                "model": "gpt-6.2-sol",
+                "output": [
+                    {
+                        "type": "message",
+                        "content": [
+                            {"type": "output_text", "text": "Grounded answer [S1]."}
+                        ],
+                    }
+                ],
+            },
+        )
+
+    model = OpenAIResponsesModel(
+        api_key="test-key", transport=httpx.MockTransport(handler)
+    )
+
+    assert model.generate(system_prompt="Test", user_prompt="Test").model_key == (
+        model.model_key
+    )
+
+
+def test_generation_rejects_unexpected_cloud_model():
+    model = OpenAIResponsesModel(
+        api_key="test-key",
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                200,
+                json={
+                    "status": "completed",
+                    "model": "unexpected-model",
+                    "output": [
+                        {
+                            "type": "message",
+                            "content": [{"type": "output_text", "text": "Answer"}],
+                        }
+                    ],
+                },
+            )
+        ),
+    )
+    with pytest.raises(ModelUnavailableError):
+        model.generate(system_prompt="Test", user_prompt="Test")

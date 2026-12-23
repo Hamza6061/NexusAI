@@ -356,9 +356,14 @@ function render() {
 
 function updateNotice() {
     const mode = $("mode").value;
-    $("notice").textContent = ["web", "combined", "auto"].includes(mode)
-        ? "Web research sends your current question to external search engines. Avoid sensitive information."
-        : "General cloud chat may send saved conversation context to the AI provider. AI answers may contain errors.";
+    const notices = {
+        documents: "Document mode uses local retrieval. If cloud AI is enabled, selected excerpts go to the AI provider for answering, not to its search tools.",
+        combined: "Combined research sends your current question to public web search. Selected document excerpts may go to the cloud AI provider separately, without web search tools. Avoid sensitive questions.",
+        web: "Web research sends your current question to external search engines. Avoid sensitive information.",
+        auto: "Automatic web research may send your current question to external search engines. Avoid sensitive information.",
+        general: "General cloud chat may send saved conversation context to the AI provider. AI answers may contain errors."
+    };
+    $("notice").textContent = notices[mode] || notices.general;
 }
 
 $("chat-form").onsubmit = async event => {
