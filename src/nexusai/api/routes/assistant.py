@@ -97,7 +97,7 @@ def _answer_once(
 
         raise InvalidInputError("Saving is only supported in Deep research mode.")
 
-    if payload.mode == "agent":
+    if payload.mode == "agent" or payload.mode == "agent_native":
         from nexusai.api.agent import answer_agent
         from nexusai.core.exceptions import InvalidInputError
 
@@ -279,6 +279,7 @@ def chat_capabilities(request: Request) -> dict[str, bool]:
         "general": True,
         "cloud_streaming": settings.cloud_enabled,
         "agent": settings.cloud_enabled,
+        "agent_native": settings.cloud_enabled,
         "documents": True,
         "web": settings.web_search_enabled,
         "combined": settings.web_search_enabled,
@@ -286,6 +287,24 @@ def chat_capabilities(request: Request) -> dict[str, bool]:
     if settings.environment == "production" and settings.private_accounts_enabled:
         capabilities["private_accounts"] = True
     return capabilities
+
+
+@router.get("/chat/tools")
+def chat_tools(request: Request, response: Response) -> dict[str, object]:
+    """Discover the built-in read-only tools; no remote connectors are exposed."""
+    from nexusai.application.services.tool_agent import MAX_TOOL_STEPS
+    from nexusai.domain.interfaces.tool_model import tool_catalog
+
+    _check_local_request(request)
+    response.headers["Cache-Control"] = "no-store"
+    settings = cast(Settings, request.app.state.settings)
+    return {
+        "enabled": settings.cloud_enabled,
+        "external_connectors_enabled": False,
+        "max_tool_attempts": MAX_TOOL_STEPS,
+        "max_model_calls": MAX_TOOL_STEPS + 1,
+        "tools": tool_catalog(),
+    }
 
 
 def _admit_deep_research(request: Request, payload: ChatRequest) -> None:

@@ -16,6 +16,13 @@ import httpx
 from nexusai.core.exceptions import InvalidInputError, ModelUnavailableError
 from nexusai.core.usage_context import reserve_cloud_call
 from nexusai.domain.interfaces.language_model import GenerationResult
+from nexusai.domain.interfaces.tool_model import (
+    MAX_NATIVE_OUTPUT_BYTES,
+    NativeFunctionCall,
+    NativeToolTurn,
+    is_tool_name,
+    provider_tools,
+)
 
 API_URL = "https://api.openai.com/v1/responses"
 DEFAULT_MODEL = "gpt-6.2-sol"
@@ -283,8 +290,14 @@ class OpenAIResponsesModel:
         web_search: bool = False,
         auto_search: bool = False,
     ) -> CloudResult:
-        reservation = reserve_cloud_call(payload)
         started = perf_counter()
+        data = self._request_data(payload)
+        return self._parse_response(
+            data, started, web_search=web_search, auto_search=auto_search
+        )
+
+    def _request_data(self, payload: dict[str, object]) -> object:
+        reservation = reserve_cloud_call(payload)
 
         try:
             with httpx.Client(
@@ -314,9 +327,99 @@ class OpenAIResponsesModel:
 
         if reservation is not None:
             reservation.settle(data)
-        return self._parse_response(
-            data, started, web_search=web_search, auto_search=auto_search
+        return data
+
+    def complete_tool_turn(
+        self,
+        *,
+        system_prompt: str,
+        input_items: list[dict[str, object]],
+        allow_tool: bool,
+    ) -> NativeToolTurn:
+        """Run one metered native function turn, without remote tools or web."""
+        started = perf_counter()
+        data = self._request_data(
+            {
+                "model": self._model,
+                "instructions": system_prompt,
+                "input": input_items,
+                "store": False,
+                "reasoning": {"effort": "low"},
+                "include": ["reasoning.encrypted_content"],
+                "max_output_tokens": 4000,
+                "tools": provider_tools(),
+                "tool_choice": "auto" if allow_tool else "none",
+                "parallel_tool_calls": False,
+            }
         )
+        if not isinstance(data, dict) or data.get("status") != "completed":
+            raise ModelUnavailableError("Native tool inference did not complete.")
+        if data.get("model") != self.model_key:
+            raise ModelUnavailableError("Unexpected native tool model.")
+        output = data.get("output")
+        if not isinstance(output, list) or not 1 <= len(output) <= 16:
+            raise ModelUnavailableError("Invalid native tool response.")
+        try:
+            size = len(
+                json.dumps(output, ensure_ascii=False, allow_nan=False).encode("utf-8")
+            )
+        except (ValueError, RecursionError) as error:
+            raise ModelUnavailableError("Invalid native tool output.") from error
+        if size > MAX_NATIVE_OUTPUT_BYTES:
+            raise ModelUnavailableError("Native tool output exceeds limit.")
+        items: list[dict[str, object]] = []
+        requested: NativeFunctionCall | None = None
+        passages: list[str] = []
+        for item in output:
+            if not isinstance(item, dict):
+                raise ModelUnavailableError("Invalid native tool item.")
+            items.append(item)
+            kind = item.get("type")
+            if kind == "reasoning":
+                # Opaque, never included in the answer or persisted.
+                continue
+            if kind == "function_call":
+                name, call_id, arguments = (
+                    item.get("name"),
+                    item.get("call_id"),
+                    item.get("arguments"),
+                )
+                if (
+                    not allow_tool
+                    or requested is not None
+                    or not is_tool_name(name)
+                    or not isinstance(call_id, str)
+                    or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", call_id) is None
+                    or not isinstance(arguments, str)
+                    or len(arguments) > 12000
+                    or item.get("status") not in (None, "completed")
+                ):
+                    raise ModelUnavailableError("Unapproved native function call.")
+                requested = NativeFunctionCall(call_id, name, arguments)
+                continue
+            if (
+                kind != "message"
+                or item.get("role") != "assistant"
+                or item.get("status") not in (None, "completed")
+            ):
+                raise ModelUnavailableError("Unexpected native tool item.")
+            content = item.get("content")
+            if not isinstance(content, list):
+                raise ModelUnavailableError("Invalid native tool message.")
+            for part in content:
+                if (
+                    not isinstance(part, dict)
+                    or part.get("type") != "output_text"
+                    or not isinstance(part.get("text"), str)
+                    or part.get("annotations")
+                ):
+                    raise ModelUnavailableError("Unsupported native tool message.")
+                passages.append(part["text"])
+        answer = "\n\n".join(passages).strip() if requested is None else ""
+        if requested is None and (not answer or len(answer) > 12000):
+            raise ModelUnavailableError("Invalid native agent answer.")
+        generation = self._generation(data, started, answer)
+        return NativeToolTurn(generation, requested, tuple(items))
 
     def _parse_response(
         self,
@@ -429,6 +532,14 @@ class OpenAIResponsesModel:
         if missing:
             answer += "\n\nSources: " + " ".join(missing)
 
+        return CloudResult(
+            generation=self._generation(data, started, answer),
+            citations=tuple(citations.values()),
+        )
+
+    def _generation(
+        self, data: dict[str, object], started: float, answer: str
+    ) -> GenerationResult:
         usage = data.get("usage") or {}
 
         if not isinstance(usage, dict):
@@ -447,17 +558,14 @@ class OpenAIResponsesModel:
 
         elapsed = (perf_counter() - started) * 1000
 
-        return CloudResult(
-            generation=GenerationResult(
-                text=answer,
-                model_key=str(data.get("model") or self.model_key),
-                input_tokens=input_tokens,
-                output_tokens=output_tokens,
-                elapsed_ms=elapsed,
-                load_ms=0.0,
-                tokens_per_second=(
-                    output_tokens / (elapsed / 1000) if elapsed > 0 else 0.0
-                ),
+        return GenerationResult(
+            text=answer,
+            model_key=str(data.get("model") or self.model_key),
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            elapsed_ms=elapsed,
+            load_ms=0.0,
+            tokens_per_second=(
+                output_tokens / (elapsed / 1000) if elapsed > 0 else 0.0
             ),
-            citations=tuple(citations.values()),
         )

@@ -599,6 +599,7 @@ function updateNotice() {
         research: "Deep research uses two public search passes (up to six search calls total) and a separate synthesis request. Saving is optional. Do not include sensitive information.",
         research_library: "Search saved research from the last 30 days using local semantic retrieval. Matching summaries go to the cloud model without web tools. No live refresh is performed.",
         agent: "Uses your current question and up to three local calculation or statistics tool attempts, with up to four paid cloud model calls. No files, web search or prior chat context are sent.",
+        agent_native: "Native function calling uses up to three read-only local calculation or statistics attempts and four paid cloud calls. No files, web search or prior chat context are sent.",
         general: "General cloud chat may send recent general and web conversation context to the AI provider, without web tools. AI answers may contain errors."
     };
     $("save-research-label").hidden = mode !== "research";
@@ -671,7 +672,7 @@ $("chat-form").onsubmit = async event => {
             if (documentId && ["documents", "combined"].includes(mode)) {
                 payload.document_id = documentId;
             }
-            if (previous && !["web", "auto", "combined", "research", "research_library", "agent"].includes(mode)) {
+            if (previous && !["web", "auto", "combined", "research", "research_library", "agent", "agent_native"].includes(mode)) {
                 payload.previous_question = previous.text.slice(0, 400);
             }
             let headers = {"Content-Type": "application/json"};
@@ -966,6 +967,7 @@ async function initializeWorkspace() {
         api("/api/v1/chat/capabilities").then(capabilities => {
             cloudStreaming = capabilities.cloud_streaming === true;
             $("mode").querySelector('option[value="agent"]').disabled = capabilities.agent !== true;
+            $("mode").querySelector('option[value="agent_native"]').disabled = capabilities.agent_native !== true;
             $("account-link").hidden = !workspace.isolated && capabilities.private_accounts !== true;
         }).catch(() => { cloudStreaming = false; });
 

@@ -17,6 +17,7 @@ ChatMode = Literal[
     "research",
     "research_library",
     "agent",
+    "agent_native",
 ]
 
 

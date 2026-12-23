@@ -1,5 +1,6 @@
 """Durable, atomic per-account and deployment-wide inference accounting."""
 
+import json
 import os
 import sqlite3
 from collections.abc import Callable, Iterator
@@ -11,6 +12,7 @@ from uuid import uuid4
 
 from nexusai.core.config import Settings
 from nexusai.core.exceptions import UsageLimitError, UsageUnavailableError
+from nexusai.domain.interfaces.tool_model import MAX_NATIVE_INPUT_BYTES, provider_tools
 
 # Bound provider integers before arithmetic and SQLite inserts.
 MAX_OBSERVED_TOKENS = 10_000_000
@@ -115,6 +117,35 @@ def _text_bytes(payload: dict[str, object]) -> int:
         return size + len(value.encode("utf-8"))
     if not isinstance(value, list):
         raise UsageUnavailableError("Unsupported metered input.")
+    if payload.get("tools") == provider_tools():
+        # Charge every byte of the bounded native history and tool descriptors,
+        # including opaque reasoning replay. This is deliberately conservative.
+        if not 1 <= len(value) <= 64 or any(
+            not isinstance(item, dict)
+            or item.get("type")
+            not in (
+                "message",
+                "reasoning",
+                "function_call",
+                "function_call_output",
+            )
+            for item in value
+        ):
+            raise UsageUnavailableError("Unsupported metered native input.")
+        try:
+            input_size = len(
+                json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
+            )
+            tool_size = len(
+                json.dumps(
+                    payload["tools"], ensure_ascii=False, allow_nan=False
+                ).encode("utf-8")
+            )
+        except (ValueError, RecursionError) as error:
+            raise UsageUnavailableError("Invalid metered native input.") from error
+        if input_size > MAX_NATIVE_INPUT_BYTES:
+            raise UsageUnavailableError("Native input exceeds reservation limit.")
+        return size + input_size + tool_size
     # Vision: count textual input plus the configured fixed input reservation;
     # base64 bytes are not a model's image-token count.
     for message in value:
@@ -257,7 +288,14 @@ class SQLiteUsageLedger:
             raise UsageUnavailableError("Missing bounded output allowance.")
         tools = payload.get("tools")
         web_calls = 0
-        if tools is not None:
+        if tools == provider_tools():
+            if (
+                payload.get("parallel_tool_calls") is not False
+                or payload.get("tool_choice") not in ("auto", "none")
+                or not isinstance(payload.get("input"), list)
+            ):
+                raise UsageUnavailableError("Missing bounded native tool policy.")
+        elif tools is not None:
             if tools != [{"type": "web_search"}]:
                 raise UsageUnavailableError("Unsupported metered tool.")
             maximum_tools = payload.get("max_tool_calls")

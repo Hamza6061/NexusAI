@@ -36,8 +36,9 @@ memory is enabled, the complete answer and trace are stored in that account's
 conversation and never reused as eligible cloud conversation history. An
 unsuccessful request does not append a completed conversation turn.
 
-This is an initial agent framework, not yet a native provider function-calling
-or MCP client implementation. Do not register tools with external side effects
+This is the original JSON-action framework. Milestone 46 adds a separate native
+function-calling mode; see [Native tool agent](native-tool-agent.md). Neither
+mode connects to external MCP servers. Do not register tools with external side effects
 without an explicit authorization policy, argument schemas, confirmation,
 resource limits and audit strategy. Agent outputs remain subject to model
 errors; inferential claims are not guaranteed by successful tool execution.
