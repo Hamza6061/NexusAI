@@ -144,3 +144,16 @@ body.initializing #workspace-startup {
 }
 #workspace-startup a { color: inherit; }
 #remember-label[hidden] { display: none; }
+
+#usage-panel[hidden] { display: none; }
+#usage-panel .usage-values {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 10px;
+  font-size: 12px;
+  margin: 0;
+}
+#usage-panel dt { color: var(--muted); }
+#usage-panel dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+#usage-panel button { width: 100%; padding: 7px 10px; font-size: 12px; }
+#usage-note { font-size: 11px; line-height: 1.5; }

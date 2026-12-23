@@ -50,6 +50,29 @@ class Settings(BaseSettings):
     # Private, single-owner deployment. Never reuse the cloud provider key.
     private_accounts_enabled: bool = False
     tenant_workspaces_enabled: bool = False
+    # Optional durable account usage controls (private tenant mode only).
+    usage_limits_enabled: bool = False
+    usage_requests_per_day: int = Field(default=50, ge=1, le=50_000)
+    usage_requests_per_month: int = Field(default=500, ge=1, le=1_000_000)
+    usage_research_per_day: int = Field(default=3, ge=1, le=10_000)
+    usage_research_per_month: int = Field(default=30, ge=1, le=100_000)
+    usage_cloud_calls_per_day: int = Field(default=100, ge=1, le=50_000)
+    usage_cloud_calls_per_month: int = Field(default=500, ge=1, le=1_000_000)
+    usage_tokens_per_day: int = Field(default=1_000_000, ge=1, le=10_000_000_000)
+    usage_tokens_per_month: int = Field(default=10_000_000, ge=1, le=100_000_000_000)
+    usage_input_reservation_tokens: int = Field(default=65_536, ge=1_024, le=1_000_000)
+    usage_account_budget_microusd: int = Field(
+        default=2_000_000, ge=1, le=10_000_000_000
+    )
+    usage_global_budget_microusd: int = Field(
+        default=8_000_000, ge=1, le=100_000_000_000
+    )
+    # Per million input/output tokens, and per web call; 1 USD = 1,000,000 units.
+    # Zero deliberately means unconfigured, not free cloud inference.
+    usage_input_rate_microusd: int = Field(default=0, ge=0, le=1_000_000_000)
+    usage_output_rate_microusd: int = Field(default=0, ge=0, le=1_000_000_000)
+    usage_web_rate_microusd: int = Field(default=0, ge=0, le=1_000_000)
+
     deployment_origin: str | None = None
     deployment_token: SecretStr | None = None
     deployment_requests_per_minute: int = Field(default=12, ge=1, le=120)
@@ -105,6 +128,21 @@ class Settings(BaseSettings):
             self.environment != "production" or not self.private_accounts_enabled
         ):
             raise ValueError("Tenant workspaces require production private accounts.")
+        if self.usage_limits_enabled:
+            if not self.tenant_workspaces_enabled:
+                raise ValueError("Usage limits require isolated tenant workspaces.")
+            if (
+                self.cloud_enabled
+                and min(
+                    self.usage_input_rate_microusd,
+                    self.usage_output_rate_microusd,
+                    self.usage_web_rate_microusd,
+                )
+                <= 0
+            ):
+                raise ValueError(
+                    "Configure positive cloud pricing estimates before enabling usage limits."
+                )
         return self
 
     @property

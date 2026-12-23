@@ -24,6 +24,7 @@ from nexusai.api.dependencies import get_rag_service
 from nexusai.api.error_handlers import get_error_status
 from nexusai.api.routes.streaming import _encode_event
 from nexusai.api.schemas.assistant import ChatRequest, ChatResponse
+from nexusai.api.tenant_workspace import workspace_usage
 from nexusai.application.services.assistant import AssistantService
 from nexusai.core.config import Settings
 from nexusai.core.exceptions import (
@@ -270,6 +271,13 @@ def chat_capabilities(request: Request) -> dict[str, bool]:
     return capabilities
 
 
+def _admit_deep_research(request: Request, payload: ChatRequest) -> None:
+    if payload.mode == "research":
+        ledger = workspace_usage(request)
+        if ledger is not None:
+            ledger.admit_request(research=True)
+
+
 @router.post("/chat", response_model=ChatResponse)
 def chat(
     request: Request,
@@ -280,6 +288,7 @@ def chat(
     _check_local_request(request)
     response.headers["Cache-Control"] = "no-store"
 
+    _admit_deep_research(request, payload)
     return _answer(request, payload)
 
 
@@ -448,6 +457,7 @@ async def stream_chat(
 ) -> StreamingResponse:
 
     _check_local_request(request)
+    await run_in_threadpool(_admit_deep_research, request, payload)
 
     return _ClosingStreamingResponse(
         _stream_chat(request, payload),

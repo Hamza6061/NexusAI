@@ -12,12 +12,27 @@ from starlette.responses import JSONResponse, RedirectResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from nexusai.core.config import Settings
+from nexusai.core.exceptions import UsageLimitError, UsageUnavailableError
+from nexusai.core.usage_context import cloud_meter
 from nexusai.infrastructure.repositories.account_store import (
     COOKIE_NAME,
     Account,
     SQLiteAccountStore,
     session_digest,
 )
+from nexusai.infrastructure.repositories.usage_store import SQLiteUsageLedger
+
+# Count heavy HTTP operations, including requests that fail after admission.
+# All OpenAI calls additionally reserve independently at the provider boundary.
+METERED_OPERATIONS = {
+    ("POST", "/api/v1/chat"),
+    ("POST", "/api/v1/chat/stream"),
+    ("POST", "/api/v1/ask"),
+    ("POST", "/api/v1/ask/stream"),
+    ("POST", "/api/v1/vision"),
+    ("POST", "/api/v1/documents"),
+    ("POST", "/api/v1/search"),
+}
 
 WORKSPACE_HEADER = "X-NexusAI-Workspace"
 INVALID_HEADER = {"X-NexusAI-Workspace-Invalid": "1", "Cache-Control": "no-store"}
@@ -58,6 +73,21 @@ def workspace_context(request: Request) -> WorkspaceContext | None:
     if not isinstance(context, WorkspaceContext):
         raise HTTPException(status_code=401)
     return context
+
+
+def workspace_usage(request: Request) -> SQLiteUsageLedger | None:
+    settings = cast(Settings, request.app.state.settings)
+    if not settings.usage_limits_enabled:
+        return None
+    context = workspace_context(request)
+    ledger = getattr(request.state, "usage_ledger", None)
+    if (
+        context is None
+        or not isinstance(ledger, SQLiteUsageLedger)
+        or ledger.account_id != context.account_id
+    ):
+        raise UsageUnavailableError()
+    return ledger
 
 
 class TenantWorkspaceMiddleware:
@@ -138,4 +168,29 @@ class TenantWorkspaceMiddleware:
 
         root = self.settings.data_dir / "tenants" / account.id
         state["workspace_context"] = WorkspaceContext(account.id, root)
-        await self.app(scope, receive, send)
+        if not self.settings.usage_limits_enabled:
+            await self.app(scope, receive, send)
+            return
+
+        ledger = SQLiteUsageLedger(
+            self.settings.data_dir / "usage" / "usage.sqlite3",
+            account.id,
+            self.settings,
+        )
+        state["usage_ledger"] = ledger
+        if route in METERED_OPERATIONS:
+            try:
+                await run_in_threadpool(ledger.admit_request)
+            except (UsageLimitError, UsageUnavailableError) as error:
+                await JSONResponse(
+                    error.to_public_dict(),
+                    status_code=429 if isinstance(error, UsageLimitError) else 503,
+                    headers={"Cache-Control": "no-store"},
+                )(scope, receive, send)
+                return
+
+        binding = cloud_meter.set(ledger)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            cloud_meter.reset(binding)

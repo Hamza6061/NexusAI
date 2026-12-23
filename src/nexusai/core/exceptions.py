@@ -120,3 +120,17 @@ class ResearchLimitError(NexusAIError):
 
     code = "research_limit"
     public_message = "Research library is full. Clear it before saving more reports."
+
+
+class UsageLimitError(NexusAIError):
+    """An account or deployment usage budget would be exceeded."""
+
+    code = "usage_limit"
+    public_message = "Usage limit reached. Check your usage or try after the reset."
+
+
+class UsageUnavailableError(NexusAIError):
+    """Metering could not safely authorize a paid call."""
+
+    code = "usage_unavailable"
+    public_message = "Usage accounting is unavailable. Inference is paused."

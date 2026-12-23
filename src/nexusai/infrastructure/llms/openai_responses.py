@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from nexusai.core.exceptions import InvalidInputError, ModelUnavailableError
+from nexusai.core.usage_context import reserve_cloud_call
 from nexusai.domain.interfaces.language_model import GenerationResult
 
 API_URL = "https://api.openai.com/v1/responses"
@@ -132,7 +133,7 @@ class OpenAIResponsesModel:
         self, *, system_prompt: str, user_prompt: str
     ) -> AsyncGenerator[str | CloudResult, None]:
         """Stream tool-free text; only a completed response is authoritative."""
-        payload = {
+        payload: dict[str, object] = {
             "model": self._model,
             "instructions": system_prompt,
             "input": user_prompt,
@@ -141,6 +142,7 @@ class OpenAIResponsesModel:
             "max_output_tokens": 4000,
             "stream": True,
         }
+        reservation = await asyncio.to_thread(reserve_cloud_call, payload)
         started = perf_counter()
         result: CloudResult | None = None
         size = 0
@@ -200,6 +202,10 @@ class OpenAIResponsesModel:
                                 if delta:
                                     yield delta
                             elif event == "response.completed":
+                                if reservation is not None:
+                                    await asyncio.to_thread(
+                                        reservation.settle, data.get("response")
+                                    )
                                 result = self._parse_response(
                                     data.get("response"), started
                                 )
@@ -277,6 +283,7 @@ class OpenAIResponsesModel:
         web_search: bool = False,
         auto_search: bool = False,
     ) -> CloudResult:
+        reservation = reserve_cloud_call(payload)
         started = perf_counter()
 
         try:
@@ -305,6 +312,8 @@ class OpenAIResponsesModel:
         except (httpx.HTTPError, ValueError) as error:
             raise ModelUnavailableError("Cloud inference request failed.") from error
 
+        if reservation is not None:
+            reservation.settle(data)
         return self._parse_response(
             data, started, web_search=web_search, auto_search=auto_search
         )

@@ -27,6 +27,8 @@ from nexusai.core.exceptions import (
     RetrievalError,
     StorageError,
     UnsupportedDocumentError,
+    UsageLimitError,
+    UsageUnavailableError,
 )
 
 logger = logging.getLogger(__name__)
@@ -44,6 +46,8 @@ ERROR_STATUS_CODES: dict[type[NexusAIError], int] = {
     StorageError: 500,
     ResearchAccessError: 403,
     ResearchLimitError: 409,
+    UsageLimitError: 429,
+    UsageUnavailableError: 503,
     RetrievalError: 500,
     ConfigurationError: 500,
 }

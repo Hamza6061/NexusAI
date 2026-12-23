@@ -147,3 +147,71 @@ Before enabling public access, complete durable per-account request/token/cost
 quotas, account recovery, email verification, abuse testing and TLS-hosted
 security review. The private pilot is still single-worker, owner-gated, and
 not suitable for public registration.
+
+## Optional durable usage controls (42)
+
+After configuring the isolated private account workspace (41), enable:
+
+```dotenv
+NEXUSAI_USAGE_LIMITS_ENABLED=true
+```
+
+When cloud inference is enabled, also configure positive
+`NEXUSAI_USAGE_INPUT_RATE_MICROUSD`, `NEXUSAI_USAGE_OUTPUT_RATE_MICROUSD`,
+and `NEXUSAI_USAGE_WEB_RATE_MICROUSD` values before starting the service.
+Use conservative rates for your selected model and update them when its
+pricing changes. Obtain them from the provider's current pricing page.
+Input and output rates are millionths of a US dollar **per million tokens**;
+for example, a hypothetical $2 per million tokens is 2000000, while a
+hypothetical $0.01 per search call is 10000. These examples are unit
+conversions, not actual model prices.
+
+The defaults, all configurable in the environment template, are:
+
+| Account allowance | Daily | Monthly |
+| --- | ---: | ---: |
+| Admitted heavy operations | 50 | 500 |
+| Deep-research requests (also a heavy operation) | 3 | 30 |
+| Cloud-call attempts | 100 | 500 |
+| Accounted cloud tokens | 1,000,000 | 10,000,000 |
+| Estimated spend | — | USD 2 |
+
+The default deployment-wide monthly estimated budget is USD 8, shared by
+all accounts using this database. Existing owner-gate limits still apply.
+Calendar days and months use UTC, not browser-local time. Uploads, searches,
+document asks, chat, streaming chat and vision count as heavy operations.
+Admitted requests count even on failure. Every paid cloud attempt reserves
+tokens and estimated cost transactionally **before** dispatch, including
+individual calls during deep research. The reservation includes a configurable
+minimum input allowance (default 65,536 tokens), text input size, bounded
+output and any permitted search calls. On a completed response with valid usage,
+the ledger reconciles to observed tokens and search calls using the rates at
+admission. Failed, cancelled, interrupted or unconfirmed calls retain their
+reservation. Late settlement stays in the original admission period.
+
+Admission is transactional across accounts and survives restart. The ledger is
+stored independently of private knowledge in
+`<data_dir>/usage/usage.sqlite3`; keep it private and persistent. It contains
+account IDs, time-period counters and estimates, not prompts, uploaded content
+or provider keys. Clearing chat or research does not reset usage. Back up the
+ledger consistently with the rest of the data directory. Do not delete it to
+reset usage and do not run separate deployments with separate ledgers expecting
+one shared budget.
+
+The workspace sidebar and authenticated `GET /api/v1/usage` show the current
+account's allowances and estimates, including reservations without confirmed
+usage. The API requires the same authenticated session and workspace binding
+as other tenant routes and does not reveal other accounts' usage. HTTP 429
+(or an SSE error after streaming headers) signifies an exhausted allowance;
+storage errors fail closed with 503 or a streaming error. Disabling the
+feature restores the prior behavior; development/shared mode never uses it.
+
+**These are admission controls and conservative estimates, not a guaranteed
+provider billing cap.** Provider tokenization, image and search content
+charges, discounts, retries outside this adapter, pricing changes, delayed
+usage and taxes can differ from this estimate. A completed call can report
+more usage than reserved; subsequent calls are then blocked if over budget.
+No additional search is triggered merely to account for usage. Maintain
+provider-side spending controls and alerts and review actual invoices. Keep
+public registration disabled and verify quotas, TLS, persistence and isolation
+on the actual host before expanding access.

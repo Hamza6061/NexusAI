@@ -13,6 +13,8 @@ let liveText = "";
 let liveFrame = null;
 let pendingImage = null;
 let pendingImageURL = null;
+let usageEnabled = null;
+let usageRevision = 0;
 const workspace = NexusWorkspace.createClient({
     onInvalid() {
         document.body.classList.add("initializing");
@@ -25,6 +27,10 @@ const workspace = NexusWorkspace.createClient({
         $("documents").replaceChildren();
         $("question").value = "";
         $("files").value = "";
+        usageRevision++;
+        $("usage-values").replaceChildren();
+        $("usage-note").textContent = "";
+        $("usage-panel").hidden = true;
         clearImage();
     }
 });
@@ -44,6 +50,63 @@ async function api(url, options = {}) {
     }
     return data;
 }
+
+async function loadUsage() {
+    if (!workspace.isolated || workspace.closed || usageEnabled === false) return;
+    const revision = ++usageRevision;
+    try {
+        const report = await api("/api/v1/usage");
+        if (workspace.closed || revision !== usageRevision) return;
+        if (report.enabled === false) {
+            usageEnabled = false;
+            $("usage-panel").hidden = true;
+            return;
+        }
+        if (report.enabled !== true) throw new Error("Invalid usage report.");
+        const {daily, monthly, limits} = report;
+        const number = value => {
+            if (!Number.isSafeInteger(value) || value < 0) throw new Error("Invalid usage value.");
+            return value.toLocaleString();
+        };
+        const dollars = value => {
+            if (!Number.isSafeInteger(value) || value < 0) throw new Error("Invalid cost estimate.");
+            return (value / 1000000).toLocaleString("en-US", {
+                style: "currency", currency: "USD", minimumFractionDigits: 2,
+                maximumFractionDigits: 4
+            });
+        };
+        const rows = [
+            ["Requests today", number(daily.requests) + " / " + number(limits.requests_per_day)],
+            ["Requests this month", number(monthly.requests) + " / " + number(limits.requests_per_month)],
+            ["Deep research today", number(daily.deep_research) + " / " + number(limits.research_per_day)],
+            ["Deep research this month", number(monthly.deep_research) + " / " + number(limits.research_per_month)],
+            ["Cloud calls today", number(daily.cloud_calls) + " / " + number(limits.cloud_calls_per_day)],
+            ["Cloud calls this month", number(monthly.cloud_calls) + " / " + number(limits.cloud_calls_per_month)],
+            ["Accounted tokens today", number(daily.accounted_tokens) + " / " + number(limits.tokens_per_day)],
+            ["Accounted tokens this month", number(monthly.accounted_tokens) + " / " + number(limits.tokens_per_month)],
+            ["Reported input tokens", number(monthly.input_tokens)],
+            ["Reported output tokens", number(monthly.output_tokens)],
+            ["Reported web calls", number(monthly.web_calls)],
+            ["Estimated monthly cost", dollars(monthly.estimated_microusd) + " / " + dollars(limits.account_budget_microusd)]
+        ];
+        const values = $("usage-values");
+        values.replaceChildren();
+        for (const [label, value] of rows) {
+            values.append(element("dt", label), element("dd", value));
+        }
+        $("usage-note").textContent =
+            "UTC resets. Estimates include reserved usage for " + number(monthly.uncertain_calls) +
+            " unconfirmed call(s). Not an OpenAI invoice or guaranteed spending cap.";
+        usageEnabled = true;
+        $("usage-panel").hidden = false;
+    } catch {
+        if (workspace.closed || revision !== usageRevision) return;
+        $("usage-values").replaceChildren();
+        $("usage-note").textContent = "Usage report unavailable. Refresh to retry.";
+        $("usage-panel").hidden = false;
+    }
+}
+$("refresh-usage").onclick = loadUsage;
 
 function save() {
     if (workspace.isolated || workspace.closed) return;
@@ -255,6 +318,8 @@ async function retain(source, button) {
         button.textContent = "Retry save";
         button.disabled = false;
         $("notice").textContent = error.message;
+    } finally {
+        void loadUsage();
     }
 }
 
@@ -617,6 +682,10 @@ $("chat-form").onsubmit = async event => {
                 const response = await workspace.request("/api/v1/chat/stream", {
                     ...options, cache: "no-store", signal: liveController.signal
                 });
+                if (!response.ok) {
+                    const problem = await response.json().catch(() => ({}));
+                    throw new Error(problem.message || "Request failed: " + response.status);
+                }
                 result = await NexusStream.consume(response, updateDraft);
             } else {
                 result = await api("/api/v1/chat", options);
@@ -638,7 +707,7 @@ $("chat-form").onsubmit = async event => {
         chat.messages.push({
             role: "assistant",
             text: liveText || (stopped ? "Generation stopped." : "Unable to complete the request. " + error.message),
-            incomplete: stopped ? "Stopped — incomplete response" : "Interrupted — no completed response"
+            incomplete: stopped ? "Stopped — incomplete response" : "Interrupted — " + error.message
         });
     } finally {
         if (liveFrame !== null) cancelAnimationFrame(liveFrame);
@@ -653,6 +722,7 @@ $("chat-form").onsubmit = async event => {
         render();
         save();
         $("question").focus();
+        void loadUsage();
     }
 };
 
@@ -676,6 +746,7 @@ $("files").onchange = async event => {
     await loadLibrary();
     if (uploaded) $("notice").textContent = `${uploaded} file(s) indexed.`;
     event.target.value = "";
+    void loadUsage();
 };
 
 $("mode").onchange = updateNotice;
@@ -875,6 +946,7 @@ async function initializeWorkspace() {
 
         await loadLibrary();
         await restoreConversations();
+        await loadUsage();
         if (workspace.isolated) await workspace.verify();
         if (workspace.closed) return;
         updateNotice();
