@@ -176,7 +176,9 @@ async function restoreConversations() {
                     citations: turn.response.citations || [],
                     web_results: turn.response.web_results || [],
                     elapsed_ms: turn.response.elapsed_ms,
-                    research_saved: turn.response.research_saved
+                    research_saved: turn.response.research_saved,
+                    agent_steps: turn.response.agent_steps || [],
+                    agent_model_calls: turn.response.agent_model_calls || 0
                 });
             }
             chats.push({
@@ -391,6 +393,21 @@ function renderMessage(message) {
         node.append(details);
     }
 
+    if (message.agent_model_calls > 0) {
+        const steps = Array.isArray(message.agent_steps) ? message.agent_steps : [];
+        const details = element("details", undefined, "agent-trace");
+        details.append(element("summary",
+            `Agent: ${steps.length} tool attempts · ${message.agent_model_calls} model calls`));
+        for (const step of steps) {
+            const card = element("div", undefined, "agent-step");
+            card.append(element("strong",
+                `${step.tool} · ${step.status === "completed" ? "Completed" : "Rejected"}`));
+            card.append(element("pre", step.arguments));
+            card.append(element("pre", step.result));
+            details.append(card);
+        }
+        node.append(details);
+    }
     if (message.research_saved) {
         node.append(element("p", "Research saved to your local research library.", "muted"));
     }
@@ -581,6 +598,7 @@ function updateNotice() {
         auto: "Automatic web research may send your question and recent web/automatic conversation turns to the AI provider and search engines. General-only and document history is excluded. Avoid sensitive information.",
         research: "Deep research uses two public search passes (up to six search calls total) and a separate synthesis request. Saving is optional. Do not include sensitive information.",
         research_library: "Search saved research from the last 30 days using local semantic retrieval. Matching summaries go to the cloud model without web tools. No live refresh is performed.",
+        agent: "Uses your current question and up to three local calculation or statistics tool attempts, with up to four paid cloud model calls. No files, web search or prior chat context are sent.",
         general: "General cloud chat may send recent general and web conversation context to the AI provider, without web tools. AI answers may contain errors."
     };
     $("save-research-label").hidden = mode !== "research";
@@ -653,7 +671,7 @@ $("chat-form").onsubmit = async event => {
             if (documentId && ["documents", "combined"].includes(mode)) {
                 payload.document_id = documentId;
             }
-            if (previous && !["web", "auto", "combined", "research", "research_library"].includes(mode)) {
+            if (previous && !["web", "auto", "combined", "research", "research_library", "agent"].includes(mode)) {
                 payload.previous_question = previous.text.slice(0, 400);
             }
             let headers = {"Content-Type": "application/json"};
@@ -700,7 +718,9 @@ $("chat-form").onsubmit = async event => {
             citations: result.citations || [],
             web_results: result.web_results || [],
             elapsed_ms: result.elapsed_ms,
-            research_saved: result.research_saved
+            research_saved: result.research_saved,
+            agent_steps: result.agent_steps || [],
+            agent_model_calls: result.agent_model_calls || 0
         });
     } catch (error) {
         userMessage.incomplete = true;
@@ -945,6 +965,7 @@ async function initializeWorkspace() {
         });
         api("/api/v1/chat/capabilities").then(capabilities => {
             cloudStreaming = capabilities.cloud_streaming === true;
+            $("mode").querySelector('option[value="agent"]').disabled = capabilities.agent !== true;
             $("account-link").hidden = !workspace.isolated && capabilities.private_accounts !== true;
         }).catch(() => { cloudStreaming = false; });
 

@@ -97,6 +97,16 @@ def _answer_once(
 
         raise InvalidInputError("Saving is only supported in Deep research mode.")
 
+    if payload.mode == "agent":
+        from nexusai.api.agent import answer_agent
+        from nexusai.core.exceptions import InvalidInputError
+
+        if not cloud_settings.cloud_enabled:
+            raise ModelUnavailableError("Agent mode requires cloud intelligence.")
+        if payload.document_id is not None or payload.page_number is not None:
+            raise InvalidInputError("Agent tools do not access private documents.")
+        return answer_agent(payload, cloud_settings.cloud_model)
+
     if payload.mode == "research":
         from nexusai.api.research import deep_research
         from nexusai.core.exceptions import InvalidInputError
@@ -268,6 +278,7 @@ def chat_capabilities(request: Request) -> dict[str, bool]:
     capabilities = {
         "general": True,
         "cloud_streaming": settings.cloud_enabled,
+        "agent": settings.cloud_enabled,
         "documents": True,
         "web": settings.web_search_enabled,
         "combined": settings.web_search_enabled,

@@ -10,7 +10,13 @@ from nexusai.api.schemas.intelligence import (
 )
 
 ChatMode = Literal[
-    "general", "documents", "web", "combined", "research", "research_library"
+    "general",
+    "documents",
+    "web",
+    "combined",
+    "research",
+    "research_library",
+    "agent",
 ]
 
 
@@ -42,6 +48,13 @@ class WebResultResponse(AttributeResponse):
     retrieved_at: str
 
 
+class AgentStepResponse(AttributeResponse):
+    tool: Literal["calculate", "describe_numbers"]
+    arguments: str
+    result: str
+    status: Literal["completed", "rejected"]
+
+
 class ChatResponse(AttributeResponse):
     mode: ChatMode
     status: Literal[
@@ -58,3 +71,5 @@ class ChatResponse(AttributeResponse):
     retrieval_ms: float
     elapsed_ms: float
     research_saved: bool = False
+    agent_steps: tuple[AgentStepResponse, ...] = ()
+    agent_model_calls: int = 0

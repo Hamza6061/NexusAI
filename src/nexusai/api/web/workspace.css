@@ -157,3 +157,6 @@ body.initializing #workspace-startup {
 #usage-panel dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 #usage-panel button { width: 100%; padding: 7px 10px; font-size: 12px; }
 #usage-note { font-size: 11px; line-height: 1.5; }
+
+.agent-trace .agent-step { margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.agent-step pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.85rem; margin: 8px 0 0; }
