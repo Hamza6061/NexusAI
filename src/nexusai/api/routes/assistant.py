@@ -81,6 +81,27 @@ def _answer_once(
             "Automatic search requires enabled cloud web intelligence."
         )
 
+    if payload.save_research and payload.mode != "research":
+        from nexusai.core.exceptions import InvalidInputError
+
+        raise InvalidInputError("Saving is only supported in Deep research mode.")
+
+    if payload.mode == "research":
+        from nexusai.api.research import deep_research
+        from nexusai.core.exceptions import InvalidInputError
+
+        if payload.document_id is not None or payload.page_number is not None:
+            raise InvalidInputError("Deep research only uses public web evidence.")
+        return deep_research(request, payload)
+
+    if payload.mode == "research_library":
+        from nexusai.api.research import answer_saved_research
+        from nexusai.core.exceptions import InvalidInputError
+
+        if payload.document_id is not None or payload.page_number is not None:
+            raise InvalidInputError("Saved research does not use private documents.")
+        return answer_saved_research(request, payload)
+
     if cloud_settings.cloud_enabled and (
         payload.mode == "general"
         or (payload.mode == "web" and cloud_settings.web_search_enabled)
@@ -318,3 +339,13 @@ async def stream_chat(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@router.delete("/research-library", status_code=204)
+def clear_research_library(request: Request) -> Response:
+    """Remove saved research for the requesting local capability only."""
+    from nexusai.api.research import research_access
+
+    _check_local_request(request)
+    research_access(request).clear()
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})

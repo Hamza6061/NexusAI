@@ -3,6 +3,7 @@
 const $ = id => document.getElementById(id);
 const key = "nexusai-studio-chats-v1";
 const memoryKey = "nexusai-studio-memory-owner-v1";
+const researchKey = "nexusai-studio-research-owner-v1";
 let chats = [];
 let active = null;
 let busy = false;
@@ -38,6 +39,16 @@ function memoryHeaders(create = false) {
     }
     if (!token) throw new Error("Local memory key is unavailable.");
     return {"X-NexusAI-Memory": token, "Content-Type": "application/json"};
+}
+
+function researchHeaders(create = false) {
+    let token = localStorage.getItem(researchKey);
+    if (!token && create) {
+        token = crypto.randomUUID();
+        localStorage.setItem(researchKey, token);
+    }
+    if (!token) throw new Error("Local research key is unavailable.");
+    return {"X-NexusAI-Research": token};
 }
 
 async function ensureConversation(chat) {
@@ -76,7 +87,8 @@ async function restoreConversations() {
                     role: "assistant", text: turn.response.answer,
                     citations: turn.response.citations || [],
                     web_results: turn.response.web_results || [],
-                    elapsed_ms: turn.response.elapsed_ms
+                    elapsed_ms: turn.response.elapsed_ms,
+                    research_saved: turn.response.research_saved
                 });
             }
             chats.push({
@@ -223,6 +235,9 @@ function sourceCard(source) {
     card.append(element("strong",
         citation + (source.title || source.filename || "Source")));
 
+    if (source.retrieved_at) {
+        card.append(element("p", "Researched: " + source.retrieved_at, "muted"));
+    }
     if (source.page_number) {
         card.append(element("p", `Page ${source.page_number}`, "muted"));
     }
@@ -294,6 +309,9 @@ function renderMessage(message) {
         node.append(details);
     }
 
+    if (message.research_saved) {
+        node.append(element("p", "Research saved to your local research library.", "muted"));
+    }
     if (message.elapsed_ms !== undefined) {
         node.append(element("p",
             `Completed in ${(message.elapsed_ms / 1000).toFixed(2)} s`,
@@ -361,8 +379,12 @@ function updateNotice() {
         combined: "Combined research sends your current question to public web search. Selected document excerpts may go to the cloud AI provider separately, without web search tools. Avoid sensitive questions.",
         web: "Web research sends your current question to external search engines. Avoid sensitive information.",
         auto: "Automatic web research may send your current question to external search engines. Avoid sensitive information.",
+        research: "Deep research uses two public search passes (up to six search calls total) and a separate synthesis request. Saving is optional. Do not include sensitive information.",
+        research_library: "Search saved research from the last 30 days using local semantic retrieval. Matching summaries go to the cloud model without web tools. No live refresh is performed.",
         general: "General cloud chat may send saved conversation context to the AI provider. AI answers may contain errors."
     };
+    $("save-research-label").hidden = mode !== "research";
+    if (mode !== "research") $("save-research").checked = false;
     $("notice").textContent = notices[mode] || notices.general;
 }
 
@@ -373,7 +395,9 @@ $("chat-form").onsubmit = async event => {
 
     const chat = current();
     const mode = $("mode").value;
-    const documentId = $("documents").value;
+    const saveResearch = mode === "research" && $("save-research").checked;
+    const documentId = ["documents", "combined"].includes(mode)
+        ? $("documents").value : "";
 
     const previous = [...chat.messages].reverse().find(
         message => message.role === "user"
@@ -408,13 +432,20 @@ $("chat-form").onsubmit = async event => {
         if (documentId && ["documents", "combined"].includes(mode)) {
             payload.document_id = documentId;
         }
-        if (previous && !["web", "auto", "combined"].includes(mode)) {
+        if (previous && !["web", "auto", "combined", "research", "research_library"].includes(mode)) {
             payload.previous_question = previous.text.slice(0, 400);
         }
         let headers = {"Content-Type": "application/json"};
         if ($("server-memory").checked) {
             headers = await ensureConversation(chat);
             payload.conversation_id = chat.server_id;
+        }
+
+        if (saveResearch) {
+            payload.save_research = true;
+            headers = {...headers, ...researchHeaders(true)};
+        } else if (mode === "research_library") {
+            headers = {...headers, ...researchHeaders(true)};
         }
 
         const result = await api("/api/v1/chat", {
@@ -428,7 +459,8 @@ $("chat-form").onsubmit = async event => {
             text: result.answer,
             citations: result.citations || [],
             web_results: result.web_results || [],
-            elapsed_ms: result.elapsed_ms
+            elapsed_ms: result.elapsed_ms,
+            research_saved: result.research_saved
         });
     } catch (error) {
         chat.messages.push({
@@ -468,6 +500,32 @@ $("files").onchange = async event => {
 };
 
 $("mode").onchange = updateNotice;
+$("clear-research").onclick = async () => {
+    if (busy || !confirm("Delete all saved research for this browser? Chat history is not affected.")) return;
+    if (!localStorage.getItem(researchKey)) {
+        $("notice").textContent = "There is no saved research key on this device.";
+        return;
+    }
+    busy = true;
+    $("send").disabled = true;
+    $("clear-research").disabled = true;
+    try {
+        const response = await fetch("/api/v1/research-library", {
+            method: "DELETE",
+            headers: researchHeaders(),
+            cache: "no-store"
+        });
+        if (!response.ok) throw new Error("Unable to clear saved research.");
+        localStorage.removeItem(researchKey);
+        $("notice").textContent = "Saved research cleared.";
+    } catch (error) {
+        $("notice").textContent = error.message;
+    } finally {
+        busy = false;
+        $("send").disabled = false;
+        $("clear-research").disabled = false;
+    }
+};
 $("new-chat").onclick = newChat;
 $("toggle-sidebar").onclick = () => document.body.classList.toggle("hide-sidebar");
 $("remember").onchange = async () => {

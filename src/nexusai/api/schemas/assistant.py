@@ -9,9 +9,14 @@ from nexusai.api.schemas.intelligence import (
     QuestionRequest,
 )
 
+ChatMode = Literal[
+    "general", "documents", "web", "combined", "research", "research_library"
+]
+
 
 class ChatRequest(QuestionRequest):
-    mode: Literal["general", "documents", "web", "combined"] = "general"
+    mode: ChatMode = "general"
+    save_research: bool = False
     auto_search: bool = False
     conversation_id: UUID | None = None
 
@@ -38,7 +43,7 @@ class WebResultResponse(AttributeResponse):
 
 
 class ChatResponse(AttributeResponse):
-    mode: Literal["general", "documents", "web", "combined"]
+    mode: ChatMode
     status: Literal[
         "answered",
         "insufficient_evidence",
@@ -52,3 +57,4 @@ class ChatResponse(AttributeResponse):
     generation: GenerationResponse | None
     retrieval_ms: float
     elapsed_ms: float
+    research_saved: bool = False

@@ -1,7 +1,9 @@
 """Cloud language model integration using the OpenAI Responses API."""
 
 import os
+import re
 from dataclasses import dataclass
+from html import unescape
 from time import perf_counter
 from urllib.parse import urlsplit
 
@@ -28,7 +30,13 @@ class CloudResult:
 
 
 def valid_url(value: object) -> bool:
-    if not isinstance(value, str):
+    if (
+        not isinstance(value, str)
+        or len(value) > 4096
+        or any(
+            character.isspace() or not character.isprintable() for character in value
+        )
+    ):
         return False
 
     try:
@@ -41,6 +49,15 @@ def valid_url(value: object) -> bool:
         )
     except ValueError:
         return False
+
+
+def clean_source_title(value: object, url: str) -> str:
+    """Remove provider markup and use a readable hostname when missing."""
+    title = unescape(value) if isinstance(value, str) else ""
+    title = re.sub(r"<[^>]*>", " ", title)
+    title = " ".join(title.split())
+    title = "".join(character for character in title if character.isprintable())
+    return (title or urlsplit(url).hostname or "Web source")[:300]
 
 
 class OpenAIResponsesModel:
@@ -182,7 +199,7 @@ class OpenAIResponsesModel:
                         if url not in citations:
                             citations[url] = CloudCitation(
                                 source_id=f"W{len(citations) + 1}",
-                                title=str(annotation.get("title") or url),
+                                title=clean_source_title(annotation.get("title"), url),
                                 url=url,
                             )
 

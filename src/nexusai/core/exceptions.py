@@ -106,3 +106,17 @@ class ConversationConflictError(NexusAIError):
     public_message = (
         "Conversation changed or reached a limit. Refresh or start a new conversation."
     )
+
+
+class ResearchAccessError(NexusAIError):
+    """Research library access is unavailable."""
+
+    code = "research_access_denied"
+    public_message = "The local research library is unavailable for this request."
+
+
+class ResearchLimitError(NexusAIError):
+    """The owner has reached the bounded report limit."""
+
+    code = "research_limit"
+    public_message = "Research library is full. Clear it before saving more reports."

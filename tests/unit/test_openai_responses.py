@@ -178,3 +178,14 @@ def test_generation_rejects_unexpected_cloud_model():
     )
     with pytest.raises(ModelUnavailableError):
         model.generate(system_prompt="Test", user_prompt="Test")
+
+
+def test_source_title_sanitization():
+    from nexusai.infrastructure.llms.openai_responses import clean_source_title
+
+    url = "https://example.org/research"
+    assert clean_source_title('<visual_element id="e1">', url) == "example.org"
+    assert (
+        clean_source_title("<b>Research</b> &amp; Science", url) == "Research & Science"
+    )
+    assert clean_source_title(None, url) == "example.org"

@@ -22,6 +22,8 @@ from nexusai.core.exceptions import (
     MemoryAccessError,
     ModelUnavailableError,
     NexusAIError,
+    ResearchAccessError,
+    ResearchLimitError,
     RetrievalError,
     StorageError,
     UnsupportedDocumentError,
@@ -40,6 +42,8 @@ ERROR_STATUS_CODES: dict[type[NexusAIError], int] = {
     ModelUnavailableError: 503,
     ExternalSearchUnavailableError: 503,
     StorageError: 500,
+    ResearchAccessError: 403,
+    ResearchLimitError: 409,
     RetrievalError: 500,
     ConfigurationError: 500,
 }
