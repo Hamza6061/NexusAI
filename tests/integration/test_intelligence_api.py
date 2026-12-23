@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
 from nexusai.api.main import create_app
 from nexusai.api.routes import intelligence
@@ -139,6 +140,33 @@ def test_document_upload(client):
     assert data["document"]["size_bytes"] == len(AI_TEXT)
     assert data["chunk_count"] == 1
     assert data["reused"] is False
+
+
+def test_private_deployment_binary_upload(tmp_path, rag):
+    origin = "https://nexus.example"
+    token = "A" * 43
+    app = create_app(
+        Settings(
+            environment="production",
+            data_dir=tmp_path,
+            deployment_origin=origin,
+            deployment_token=SecretStr(token),
+        ),
+        rag_factory=lambda: rag,
+    )
+    with TestClient(app, base_url=origin) as client:
+        response = client.post(
+            "/api/v1/documents",
+            params={"filename": "private.txt"},
+            auth=("nexus", token),
+            headers={"Origin": origin, "Content-Type": "application/octet-stream"},
+            content=AI_TEXT,
+        )
+        assert response.status_code == 201
+        assert response.json()["document"]["sha256"] == sha256(AI_TEXT).hexdigest()
+        response = client.get("/api/v1/documents", auth=("nexus", token))
+        assert response.status_code == 200
+        assert response.json()["document_count"] == 1
 
 
 def test_duplicate_upload(client):

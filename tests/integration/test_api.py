@@ -10,7 +10,7 @@ import pytest
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
-from pydantic import BaseModel
+from pydantic import BaseModel, SecretStr
 
 from nexusai.api.error_handlers import register_exception_handlers
 from nexusai.api.main import create_app
@@ -373,6 +373,8 @@ def test_request_body_validation(body):
 def test_unexpected_production_error(capsys):
     settings = Settings(
         environment="production",
+        deployment_origin="https://nexus.example",
+        deployment_token=SecretStr("A" * 43),
         debug=True,
         log_level="INFO",
     )
@@ -388,8 +390,9 @@ def test_unexpected_production_error(capsys):
     with TestClient(
         app,
         raise_server_exceptions=False,
+        base_url="https://nexus.example",
     ) as client:
-        response = client.get("/__test__/unexpected-error")
+        response = client.get("/__test__/unexpected-error", auth=("nexus", "A" * 43))
 
     assert response.status_code == 500
 
@@ -518,6 +521,8 @@ def test_trace_on_unexpected_error(capsys):
     app = create_app(
         Settings(
             environment="production",
+            deployment_origin="https://nexus.example",
+            deployment_token=SecretStr("A" * 43),
             debug=True,
         )
     )
@@ -529,8 +534,11 @@ def test_trace_on_unexpected_error(capsys):
     with TestClient(
         app,
         raise_server_exceptions=False,
+        base_url="https://nexus.example",
     ) as client:
-        response = client.get("/__test__/trace-unexpected-error")
+        response = client.get(
+            "/__test__/trace-unexpected-error", auth=("nexus", "A" * 43)
+        )
 
     assert response.status_code == 500
 

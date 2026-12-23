@@ -45,9 +45,11 @@ class ConversationDetailResponse(BaseModel):
 
 
 def memory_access(request: Request) -> tuple[SQLiteConversationStore, str]:
-    """Local-only capability partition; not a public user authentication system."""
+    """Browser capability partition within local or authenticated private access."""
     settings = cast(Settings, request.app.state.settings)
-    if settings.environment not in {"development", "testing"}:
+    if settings.environment == "production" and (
+        getattr(request.state, "deployment_authenticated", False) is not True
+    ):
         raise MemoryAccessError()
 
     token = request.headers.get("X-NexusAI-Memory", "")

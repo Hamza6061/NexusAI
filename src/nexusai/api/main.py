@@ -11,6 +11,7 @@ from fastapi import FastAPI
 from nexusai.api.dependencies import RagRuntime
 from nexusai.api.error_handlers import register_exception_handlers
 from nexusai.api.middleware import RequestTracingMiddleware
+from nexusai.api.private_deployment import PrivateDeploymentMiddleware
 from nexusai.api.routes.assistant import router as assistant_router
 from nexusai.api.routes.health import router as health_router
 from nexusai.api.routes.intelligence import router as intelligence_router
@@ -54,12 +55,17 @@ def create_app(
         description="A modular agentic AI and document intelligence platform.",
         debug=config.debug and config.environment != "production",
         lifespan=lifespan,
+        docs_url=None if config.environment == "production" else "/docs",
+        redoc_url=None if config.environment == "production" else "/redoc",
+        openapi_url=None if config.environment == "production" else "/openapi.json",
     )
 
     app.state.settings = config
     app.state.rag_runtime = RagRuntime(config, rag_factory)
 
     register_exception_handlers(app)
+    if config.environment == "production":
+        app.add_middleware(PrivateDeploymentMiddleware, settings=config)
     app.add_middleware(RequestTracingMiddleware)
 
     app.include_router(health_router)

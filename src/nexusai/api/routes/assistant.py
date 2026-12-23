@@ -40,9 +40,14 @@ logger = logging.getLogger(__name__)
 
 
 def _check_local_request(request: Request) -> None:
-    """Limit chatbot requests to the intended local browser origin."""
+    """Allow either the local workspace or the authenticated private owner."""
 
     settings = cast(Settings, request.app.state.settings)
+
+    if settings.environment == "production":
+        if getattr(request.state, "deployment_authenticated", False) is not True:
+            raise HTTPException(status_code=403)
+        return
 
     allowed = {"127.0.0.1", "localhost"}
 

@@ -1,11 +1,13 @@
 """Centralised application configuration for NexusAI."""
 
+import re
 from functools import lru_cache
 from importlib.metadata import version
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
-from pydantic import Field
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -19,6 +21,7 @@ class Settings(BaseSettings):
         case_sensitive=False,
         extra="forbid",
         frozen=True,
+        hide_input_in_errors=True,
     )
 
     app_name: str = "NexusAI"
@@ -43,6 +46,54 @@ class Settings(BaseSettings):
     hybrid_retrieval: bool = False
 
     web_search_enabled: bool = False
+
+    # Private, single-owner deployment. Never reuse the cloud provider key.
+    deployment_origin: str | None = None
+    deployment_token: SecretStr | None = None
+    deployment_requests_per_minute: int = Field(default=12, ge=1, le=120)
+    deployment_requests_per_day: int = Field(default=150, ge=1, le=5000)
+    deployment_max_inflight: int = Field(default=2, ge=1, le=8)
+
+    @field_validator("deployment_origin")
+    @classmethod
+    def validate_deployment_origin(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        try:
+            parsed = urlsplit(value)
+            hostname = parsed.hostname or ""
+            port = parsed.port
+            if (
+                parsed.scheme != "https"
+                or not hostname
+                or len(hostname) > 253
+                or any(
+                    not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+                    for label in hostname.split(".")
+                )
+                or port == 0
+                or parsed.username is not None
+                or parsed.password is not None
+                or parsed.path not in {"", "/"}
+                or any(character in value for character in "?#\\")
+                or any(character.isspace() for character in value)
+            ):
+                raise ValueError("Invalid origin")
+            authority = hostname if port in {None, 443} else f"{hostname}:{port}"
+            if parsed.netloc.lower() not in {authority, f"{hostname}:443"}:
+                raise ValueError("Invalid authority")
+        except ValueError:
+            raise ValueError("Deployment origin must be a bare HTTPS origin.") from None
+        return f"https://{authority}"
+
+    @field_validator("deployment_token")
+    @classmethod
+    def validate_deployment_token(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and not re.fullmatch(
+            r"[A-Za-z0-9_-]{43,128}", value.get_secret_value()
+        ):
+            raise ValueError("Generate a separate URL-safe deployment token.")
+        return value
 
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
 

@@ -183,10 +183,11 @@ async function loadLibrary() {
 }
 
 async function upload(file) {
-    const form = new FormData();
-    form.append("file", file);
-    return api("/api/v1/documents", {
-        method: "POST", body: form
+    const query = new URLSearchParams({filename: file.name});
+    return api("/api/v1/documents?" + query, {
+        method: "POST",
+        headers: {"Content-Type": "application/octet-stream"},
+        body: file
     });
 }
 

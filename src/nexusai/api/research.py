@@ -75,9 +75,11 @@ MAX_PROMPT_CHARACTERS = 64_000
 
 
 def research_access(request: Request) -> SQLiteResearchStore:
-    """Use a separate local capability, not public authentication."""
+    """Use a separate browser capability inside the private workspace."""
     settings = cast(Settings, request.app.state.settings)
-    if settings.environment not in {"development", "testing"}:
+    if settings.environment == "production" and (
+        getattr(request.state, "deployment_authenticated", False) is not True
+    ):
         raise ResearchAccessError()
     token = request.headers.get("X-NexusAI-Research", "")
     if len(token) != 36:

@@ -7,6 +7,7 @@ from typing import NoReturn
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
 from nexusai.api import cloud_chat
 from nexusai.api.main import create_app
@@ -164,8 +165,9 @@ def test_automatic_search_requires_cloud(tmp_path: Path):
     assert response.status_code == 400
 
 
+@pytest.mark.parametrize("environment", ["testing", "production"])
 @pytest.mark.parametrize("completed", [True, False])
-def test_live_cloud_chat_and_memory(monkeypatch, tmp_path, completed):
+def test_live_cloud_chat_and_memory(monkeypatch, tmp_path, completed, environment):
     from uuid import uuid4
 
     def handler(request):
@@ -213,12 +215,26 @@ def test_live_cloud_chat_and_memory(monkeypatch, tmp_path, completed):
         )
 
     monkeypatch.setattr(cloud_chat, "OpenAIResponsesModel", model_factory)
+    origin = "https://nexus.example"
+    token = "A" * 43
     app = create_app(
-        Settings(environment="testing", data_dir=tmp_path, cloud_enabled=True),
+        Settings(
+            environment=environment,
+            data_dir=tmp_path,
+            cloud_enabled=True,
+            deployment_origin=origin if environment == "production" else None,
+            deployment_token=SecretStr(token) if environment == "production" else None,
+        ),
         rag_factory=unavailable_local_engine,
     )
     headers = {"X-NexusAI-Memory": str(uuid4())}
-    with TestClient(app) as client:
+    with TestClient(
+        app,
+        base_url=origin if environment == "production" else "http://testserver",
+    ) as client:
+        if environment == "production":
+            client.auth = ("nexus", token)
+            headers["Origin"] = origin
         assert client.get("/api/v1/chat/capabilities").json()["cloud_streaming"]
         conversation = client.post(
             "/api/v1/conversations", headers=headers, json={"title": "Live chat"}
