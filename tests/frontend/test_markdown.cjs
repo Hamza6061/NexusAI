@@ -180,3 +180,99 @@ $$\text{<script>not code</script>}$$`);
     assert.equal(descendants(root, "mtext")[0].textContent, "<script>not code</script>");
     assert.equal(descendants(root, "script").length, 0);
 });
+
+
+test("live linear and logistic regression equations render as MathML", () => {
+    const linear = String.raw`\hat y(x)=w^\top x+b,\qquad
+\min_{w,b}\sum_{i=1}^{n}\left(y_i-w^\top x_i-b\right)^2.`;
+    const softmax = String.raw`p_k(x)=\frac{\exp(w_k^\top x+b_k)}
+{\sum_{j=1}^{K}\exp(w_j^\top x+b_j)}`;
+    const root = answer("$$\n" + linear + "\n$$\n\n\\[\n" + softmax + "\n\\]");
+    assert.equal(descendants(root, "math").length, 2);
+    assert.equal(descendants(root, "math")[0].attributes["aria-label"], linear);
+    assert.equal(descendants(root, "mfrac").length, 1);
+    assert.equal(descendants(root, "mover").length, 1);
+    assert.equal(descendants(root, "mo").filter(node => node.textContent === "⊤").length, 4);
+    assert.equal(descendants(root, "mspace")[0].attributes.width, "2em");
+    assert.ok(descendants(root, "mi").some(node => node.textContent === "exp"));
+    assert.ok(!root.textContent.includes("\\top"));
+});
+
+test("norms, vectors, mathematical alphabets and optimisation operators", () => {
+    const root = answer(String.raw`$$
+\arg\min_{\mathbf{w}\in\mathbb{R}^d}\left\|X\mathbf{w}-y\right\|_2^2
++\lambda\|\mathbf{w}\|_1
+$$`);
+    assert.equal(descendants(root, "math").length, 1);
+    assert.ok(descendants(root, "mstyle").some(node => node.attributes.mathvariant === "double-struck"));
+    assert.equal(descendants(root, "mo").filter(node => node.textContent === "‖").length, 4);
+    assert.ok(root.textContent.includes("∈"));
+    assert.ok(root.textContent.includes("λ"));
+});
+
+test("matrices, aligned equations and piecewise functions", () => {
+    const root = answer(String.raw`$$\begin{bmatrix}1&2\\3&4\end{bmatrix}$$
+
+$$
+\begin{aligned}
+z&=w^\top x+b\\
+p&=\frac{1}{1+\exp(-z)}
+\end{aligned}
+$$
+
+$$
+f(x)=\begin{cases}
+0 & \text{if } x<0\\
+x & \text{otherwise}
+\end{cases}
+$$`);
+    assert.equal(descendants(root, "math").length, 3);
+    assert.equal(descendants(root, "mtable").length, 3);
+    assert.equal(descendants(root, "mtr").length, 6);
+    assert.equal(descendants(root, "mtd").length, 12);
+    assert.equal(descendants(root, "mfrac").length, 1);
+    assert.ok(descendants(root, "mtext").some(node => node.textContent === "otherwise"));
+});
+
+test("root indices, binomial coefficients and spacing commands", () => {
+    const root = answer(String.raw`$$\sqrt[3]{x}+\dfrac{1}{n}\binom{n}{k}\;\text{for }n\ge k$$`);
+    assert.equal(descendants(root, "math").length, 1);
+    assert.equal(descendants(root, "mroot")[0].children[1].textContent, "3");
+    assert.equal(descendants(root, "mfrac").length, 2);
+    assert.ok(descendants(root, "mfrac").some(node => node.attributes.linethickness === "0"));
+    assert.equal(descendants(root, "mspace")[0].attributes.width, "0.278em");
+});
+
+test("unsupported or malformed advanced math falls back without injecting markup", () => {
+    const sources = [
+        String.raw`\href{javascript:alert(1)}{x}`,
+        String.raw`\includegraphics{https://evil.example/pixel}`,
+        String.raw`\begin{bmatrix}1&2\\3\end{bmatrix}`,
+        String.raw`\begin{aligned}x&=1\end{matrix}`,
+        String.raw`\sqrt[]{1}`,
+        String.raw`\begin{unknown}x\end{unknown}`,
+        String.raw`\left\unexpected x`
+    ];
+    for (const source of sources) {
+        const view = answer("$$" + source + "$$");
+        for (const tag of ["img", "script", "a", "iframe"]) {
+            assert.equal(descendants(view, tag).length, 0);
+        }
+        assert.equal(descendants(view, "math").length, 0);
+        assert.equal(view.textContent, source);
+    }
+    const literal = String.raw`\mathbf{<img src=x onerror=alert(1)>}`;
+    const view = answer("$$" + literal + "$$");
+    assert.equal(descendants(view, "math")[0].attributes["aria-label"], literal);
+    assert.equal(descendants(view, "img").length, 0);
+});
+
+test("bounds matrix dimensions and keeps nested row separators isolated", () => {
+    const source = String.raw`\begin{matrix}` + Array(21).fill("1").join("&") + String.raw`\end{matrix}`;
+    const root = answer("$$" + source + "$$");
+    assert.equal(descendants(root, "math").length, 0);
+    assert.equal(root.textContent, source);
+    const nested = answer(String.raw`$$\begin{pmatrix}\begin{matrix}a&b\end{matrix}&c\end{pmatrix}$$`);
+    assert.equal(descendants(nested, "mtable").length, 2);
+    assert.equal(descendants(nested, "mtd").length, 4);
+});

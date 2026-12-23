@@ -124,3 +124,8 @@ textarea { width: 100%; resize: vertical; border: none; outline: none; line-heig
   .answer h3 { font-size: 1.15rem; }
   .answer th, .answer td { padding: .5rem .65rem; }
 }
+
+/* Provisional output is plain text until the final answer is validated. */
+.live-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+#stop { border-color: var(--accent); color: var(--accent); }
+#stop[hidden] { display: none; }

@@ -1,6 +1,8 @@
 """Cloud-powered conversational intelligence."""
 
 import json
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
 from time import perf_counter
 
 from nexusai.api.schemas.assistant import ChatRequest, ChatResponse
@@ -20,7 +22,10 @@ from nexusai.application.services.rag import (
 )
 from nexusai.core.exceptions import InvalidInputError
 from nexusai.domain.interfaces.language_model import GenerationResult
-from nexusai.infrastructure.llms.openai_responses import OpenAIResponsesModel
+from nexusai.infrastructure.llms.openai_responses import (
+    CloudResult,
+    OpenAIResponsesModel,
+)
 
 SYSTEM_PROMPT = (
     "You are NexusAI, a professional AI assistant. "
@@ -42,17 +47,7 @@ def answer_cloud(
 
     use_web = payload.mode == "web"
 
-    if use_web or payload.auto_search:
-        prompt = payload.question
-    else:
-        prompt = json.dumps(
-            {
-                "question": payload.question,
-                "previous_question": None if history else payload.previous_question,
-                "conversation_history": history,
-            },
-            ensure_ascii=False,
-        )
+    prompt = _cloud_prompt(payload, history)
 
     result = model.complete(
         system_prompt=SYSTEM_PROMPT,
@@ -61,6 +56,43 @@ def answer_cloud(
         auto_search=payload.auto_search,
     )
 
+    return _cloud_response(payload, result)
+
+
+def _cloud_prompt(payload: ChatRequest, history: tuple[dict[str, str], ...]) -> str:
+    if payload.mode == "web" or payload.auto_search:
+        return payload.question
+    return json.dumps(
+        {
+            "question": payload.question,
+            "previous_question": None if history else payload.previous_question,
+            "conversation_history": history,
+        },
+        ensure_ascii=False,
+    )
+
+
+async def stream_cloud(
+    payload: ChatRequest,
+    model_name: str,
+    *,
+    history: tuple[dict[str, str], ...] = (),
+) -> AsyncGenerator[str | ChatResponse, None]:
+    model = OpenAIResponsesModel(model=model_name)
+    async with aclosing(
+        model.stream_complete(
+            system_prompt=SYSTEM_PROMPT,
+            user_prompt=_cloud_prompt(payload, history),
+        )
+    ) as events:
+        async for event in events:
+            if isinstance(event, str):
+                yield event
+            else:
+                yield _cloud_response(payload, event)
+
+
+def _cloud_response(payload: ChatRequest, result: CloudResult) -> ChatResponse:
     generation = result.generation
 
     citations = [

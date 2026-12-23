@@ -6,6 +6,7 @@
 <title>NexusAI — Intelligence Studio</title>
 <link rel="stylesheet" href="/workspace.css">
 <script src="/markdown.js" defer></script>
+<script src="/chat-stream.js" defer></script>
 <script src="/workspace.js" defer></script>
 </head>
 <body>
@@ -67,6 +68,7 @@
                     <option value="research_library">Saved research</option>
                     <option value="vision">Image analysis</option>
                 </select>
+                <button type="button" id="stop" hidden>■ Stop</button>
                 <button type="submit" class="primary" id="send">Send ↑</button>
             </div>
             <label id="save-research-label" hidden>

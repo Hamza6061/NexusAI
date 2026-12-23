@@ -7,6 +7,10 @@ const researchKey = "nexusai-studio-research-owner-v1";
 let chats = [];
 let active = null;
 let busy = false;
+let cloudStreaming = false;
+let liveController = null;
+let liveText = "";
+let liveFrame = null;
 let pendingImage = null;
 let pendingImageURL = null;
 
@@ -278,7 +282,13 @@ function renderMessage(message) {
     node.append(element("strong", "NexusAI"));
 
     const answer = element("div", undefined, "answer");
-    NexusMarkdown.render(answer, message.text, message.citations || []);
+    if (message.incomplete) {
+        node.append(element("p", message.incomplete, "muted"));
+        answer.classList.add("live-text");
+        answer.textContent = message.text;
+    } else {
+        NexusMarkdown.render(answer, message.text, message.citations || []);
+    }
 
     node.append(answer);
 
@@ -354,10 +364,40 @@ function render() {
     }
 
     if (busy) {
-        container.append(element("p", "NexusAI is processing your request...", "muted"));
+        if (liveController) {
+            const draft = element("article", undefined, "assistant");
+            draft.append(element("strong", "NexusAI"));
+            draft.append(element("p", "Generating…", "muted"));
+            draft.append(element("div", liveText, "live-text"));
+            draft.id = "live-draft";
+            container.append(draft);
+        } else {
+            container.append(element("p", "NexusAI is processing your request...", "muted"));
+        }
     }
     container.scrollTop = container.scrollHeight;
 }
+
+function updateDraft(delta) {
+    liveText += delta;
+    if (liveFrame !== null) return;
+    liveFrame = requestAnimationFrame(() => {
+        liveFrame = null;
+        const draft = $("live-draft");
+        if (!draft) return;
+        const container = $("messages");
+        const nearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 100;
+        draft.querySelector(".live-text").textContent = liveText;
+        if (nearBottom) container.scrollTop = container.scrollHeight;
+    });
+}
+
+$("stop").onclick = () => {
+    if (liveController) {
+        $("stop").disabled = true;
+        liveController.abort();
+    }
+};
 
 function clearImage() {
     if (pendingImageURL) URL.revokeObjectURL(pendingImageURL);
@@ -480,14 +520,16 @@ $("chat-form").onsubmit = async event => {
 
     const previous = [...chat.messages].reverse().find(
         message => message.role === "user"
+            && !message.incomplete
             && message.mode === mode
             && message.document_id === documentId
     );
 
-    chat.messages.push({
+    const userMessage = {
         role: "user", text: image ? question + "\n[Image attached]" : question,
-        mode, document_id: documentId
-    });
+        mode, document_id: documentId, incomplete: true
+    };
+    chat.messages.push(userMessage);
 
     if (chat.title === "New conversation") {
         chat.title = question.slice(0, 42);
@@ -539,13 +581,27 @@ $("chat-form").onsubmit = async event => {
                 headers = {...headers, ...researchHeaders(true)};
             }
 
-            result = await api("/api/v1/chat", {
+            const options = {
                 method: "POST",
                 headers,
                 body: JSON.stringify(payload)
-            });
+            };
+            if (mode === "general" && cloudStreaming) {
+                liveController = new AbortController();
+                liveText = "";
+                $("stop").hidden = false;
+                $("stop").disabled = false;
+                render();
+                const response = await fetch("/api/v1/chat/stream", {
+                    ...options, cache: "no-store", signal: liveController.signal
+                });
+                result = await NexusStream.consume(response, updateDraft);
+            } else {
+                result = await api("/api/v1/chat", options);
+            }
         }
 
+        delete userMessage.incomplete;
         chat.messages.push({
             role: "assistant",
             text: result.answer,
@@ -555,11 +611,20 @@ $("chat-form").onsubmit = async event => {
             research_saved: result.research_saved
         });
     } catch (error) {
+        userMessage.incomplete = true;
+        const stopped = liveController?.signal.aborted;
         chat.messages.push({
             role: "assistant",
-            text: "Unable to complete the request. " + error.message
+            text: liveText || (stopped ? "Generation stopped." : "Unable to complete the request. " + error.message),
+            incomplete: stopped ? "Stopped — incomplete response" : "Interrupted — no completed response"
         });
     } finally {
+        if (liveFrame !== null) cancelAnimationFrame(liveFrame);
+        liveFrame = null;
+        liveController = null;
+        liveText = "";
+        $("stop").hidden = true;
+        $("stop").disabled = false;
         busy = false;
         $("send").disabled = false;
         $("new-chat").disabled = false;
@@ -753,6 +818,10 @@ api("/health").then(() => {
 }).catch(() => {
     $("health").textContent = "API unavailable";
 });
+
+api("/api/v1/chat/capabilities").then(capabilities => {
+    cloudStreaming = capabilities.cloud_streaming === true;
+}).catch(() => { cloudStreaming = false; });
 
 loadLibrary();
 updateNotice();

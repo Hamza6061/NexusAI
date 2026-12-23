@@ -45,10 +45,44 @@ const NexusMarkdown = (() => {
         div: "÷", pm: "±", le: "≤", leq: "≤", ge: "≥", geq: "≥",
         ne: "≠", neq: "≠", approx: "≈", sum: "∑", prod: "∏",
         int: "∫", partial: "∂", nabla: "∇", to: "→", rightarrow: "→",
-        leftarrow: "←", in: "∈", forall: "∀", exists: "∃", ldots: "…"
+        leftarrow: "←", in: "∈", forall: "∀", exists: "∃", ldots: "…",
+        top: "⊤", bot: "⊥", perp: "⊥", cdots: "⋯", vdots: "⋮", ddots: "⋱",
+        mid: "∣", vert: "|", Vert: "‖", lvert: "|", rvert: "|",
+        lVert: "‖", rVert: "‖", langle: "⟨", rangle: "⟩", lbrace: "{", rbrace: "}",
+        lfloor: "⌊", rfloor: "⌋", lceil: "⌈", rceil: "⌉",
+        notin: "∉", subset: "⊂", subseteq: "⊆", superset: "⊃", supset: "⊃",
+        supseteq: "⊇", cup: "∪", cap: "∩", emptyset: "∅", varnothing: "∅",
+        propto: "∝", sim: "∼", simeq: "≃", equiv: "≡", ll: "≪", gg: "≫",
+        iff: "⟺", implies: "⟹", mapsto: "↦", longrightarrow: "⟶",
+        Leftarrow: "⇐", Rightarrow: "⇒", Leftrightarrow: "⇔",
+        zeta: "ζ", eta: "η", iota: "ι", kappa: "κ", nu: "ν", xi: "ξ",
+        rho: "ρ", chi: "χ", psi: "ψ", upsilon: "υ", varepsilon: "ϵ",
+        vartheta: "ϑ", varphi: "ϕ", varrho: "ϱ", varsigma: "ς",
+        Theta: "Θ", Lambda: "Λ", Xi: "Ξ", Pi: "Π", Phi: "Φ", Psi: "Ψ",
+        ell: "ℓ", hbar: "ℏ", Re: "ℜ", Im: "ℑ", aleph: "ℵ", circ: "∘",
+        otimes: "⊗", oplus: "⊕", ast: "∗", bullet: "•", prime: "′",
+        ddagger: "‡", dagger: "†", mp: "∓",
+        bigcup: "⋃", bigcap: "⋂", oint: "∮", iint: "∬", iiint: "∭"
     });
 
-    // Render a small, useful subset of TeX using native MathML. Unsupported
+    const SPACING = Object.freeze({
+        quad: "1em", qquad: "2em", thinspace: "0.167em",
+        medspace: "0.222em", thickspace: "0.278em", enspace: "0.5em",
+        ",": "0.167em", ":": "0.222em", ";": "0.278em",
+        "!": "-0.167em", " ": "0.333em"
+    });
+    const FONT_VARIANTS = Object.freeze({
+        mathrm: "normal", mathbf: "bold", mathit: "italic", mathbb: "double-struck",
+        mathcal: "script", mathscr: "script", mathfrak: "fraktur",
+        mathsf: "sans-serif", mathtt: "monospace", boldsymbol: "bold-italic"
+    });
+    const MATRIX_FENCES = Object.freeze({
+        matrix: ["", ""], pmatrix: ["(", ")"], bmatrix: ["[", "]"],
+        Bmatrix: ["{", "}"], vmatrix: ["|", "|"], Vmatrix: ["‖", "‖"],
+        cases: ["{", ""], aligned: ["", ""], gathered: ["", ""]
+    });
+
+    // Render a bounded scientific subset of TeX using native MathML. Unsupported
     // expressions stay visible as text rather than being silently changed.
     function math(parent, expression, display = false) {
         const fallback = () => make(parent, display ? "div" : "span",
@@ -68,12 +102,65 @@ const NexusMarkdown = (() => {
         const skip = () => {
             while (i < expression.length && /\s/u.test(expression[i])) i++;
         };
-        function row(depth, grouped = false) {
+        const space = width => {
+            const node = m("mspace");
+            node.setAttribute("width", width);
+            return node;
+        };
+        function delimiter(value) {
+            const node = m("mo", value);
+            node.setAttribute("stretchy", "true");
+            return node;
+        }
+        function commandName() {
+            const name = /^[A-Za-z]+/.exec(expression.slice(i))?.[0];
+            if (name) {
+                i += name.length;
+                return name;
+            }
+            if (i >= expression.length) throw new Error("Missing command");
+            return expression[i++];
+        }
+        function literalGroup() {
+            skip();
+            if (expression[i++] !== "{") throw new Error("Missing text group");
+            const end = expression.indexOf("}", i);
+            if (end < i || /[{}\\]/u.test(expression.slice(i, end))) {
+                throw new Error("Unsupported text group");
+            }
+            const literal = expression.slice(i, end);
+            i = end + 1;
+            return literal;
+        }
+        function takeDelimiter() {
+            skip();
+            const character = expression[i++];
+            if (character === ".") return space("0em");
+            if (character === "\\") {
+                const name = commandName();
+                if (["{", "}", "|"].includes(name)) {
+                    return delimiter(name === "|" ? "‖" : name);
+                }
+                if (["vert", "Vert", "lvert", "rvert", "lVert", "rVert",
+                    "langle", "rangle", "lbrace", "rbrace", "lfloor", "rfloor",
+                    "lceil", "rceil", "mid"].includes(name)) {
+                    return delimiter(SYMBOLS[name]);
+                }
+                throw new Error("Unsupported delimiter");
+            }
+            if (character && "()[]|<>‖".includes(character)) return delimiter(character);
+            throw new Error("Missing delimiter");
+        }
+        const atCellEnd = () => expression[i] === "&"
+            || expression.startsWith("\\\\", i)
+            || expression.startsWith("\\end{", i);
+        function row(depth, grouped = false, cell = false) {
             if (depth > 15) throw new Error("Math nesting limit");
             const result = m("mrow");
             while (i < expression.length) {
                 skip();
                 if (i >= expression.length) break;
+                if (cell && atCellEnd()) return result;
                 if (expression[i] === "}") {
                     if (!grouped) throw new Error("Unmatched brace");
                     i++;
@@ -84,6 +171,10 @@ const NexusMarkdown = (() => {
                 let sub = null;
                 let sup = null;
                 skip();
+                if (/^\\(?:no)?limits(?![A-Za-z])/u.test(expression.slice(i))) {
+                    i += expression.startsWith("\\nolimits", i) ? 9 : 7;
+                    skip();
+                }
                 while (expression[i] === "_" || expression[i] === "^") {
                     const op = expression[i++];
                     skip();
@@ -110,6 +201,55 @@ const NexusMarkdown = (() => {
             if (grouped) throw new Error("Unclosed brace");
             return result;
         }
+        function environment(depth) {
+            const name = literalGroup();
+            if (!Object.hasOwn(MATRIX_FENCES, name)) throw new Error("Unsupported environment");
+            const table = m("mtable");
+            if (name === "aligned") table.setAttribute("columnalign", "right left");
+            if (name === "cases") table.setAttribute("columnalign", "left left");
+            let rows = 0;
+            let expectedColumns = null;
+            let finished = false;
+            while (!finished) {
+                if (++rows > 20) throw new Error("Too many matrix rows");
+                const tr = m("mtr");
+                let columns = 0;
+                while (true) {
+                    if (++columns > 20) throw new Error("Too many matrix columns");
+                    const td = m("mtd");
+                    td.append(row(depth + 1, false, true));
+                    tr.append(td);
+                    if (expression[i] === "&") {
+                        i++;
+                        continue;
+                    }
+                    if (expression.startsWith("\\\\", i)) {
+                        i += 2;
+                        skip();
+                        // A final row separator is legal immediately before the end.
+                        if (!expression.startsWith("\\end{", i)) break;
+                    }
+                    if (expression.startsWith("\\end{", i)) {
+                        i += 4;
+                        if (literalGroup() !== name) throw new Error("Mismatched environment");
+                        finished = true;
+                        break;
+                    }
+                    throw new Error("Unclosed environment");
+                }
+                if (name !== "aligned" && expectedColumns !== null && columns !== expectedColumns) {
+                    throw new Error("Inconsistent matrix columns");
+                }
+                expectedColumns ??= columns;
+                table.append(tr);
+            }
+            const [left, right] = MATRIX_FENCES[name];
+            const result = m("mrow");
+            if (left) result.append(delimiter(left));
+            result.append(table);
+            if (right) result.append(delimiter(right));
+            return result;
+        }
         function atom(depth) {
             if (depth > 15 || ++count > 1000) throw new Error("Math limit");
             skip();
@@ -119,20 +259,66 @@ const NexusMarkdown = (() => {
             }
             if (c === "{") return row(depth + 1, true);
             if (c === "\\") {
-                const name = /^[A-Za-z]+/.exec(expression.slice(i))?.[0];
-                if (!name) throw new Error("Unsupported command");
-                i += name.length;
-                if (name === "left" || name === "right") return null;
-                if (name === "frac" || name === "sqrt") {
-                    const formula = m(name === "frac" ? "mfrac" : "msqrt");
+                const name = commandName();
+                if (Object.hasOwn(SPACING, name)) return space(SPACING[name]);
+                if (["{", "}", "%", "$", "#", "_", "&"].includes(name)) return m("mo", name);
+                if (name === "|") return delimiter("‖");
+                if (["left", "right", "middle", "big", "Big", "bigg", "Bigg",
+                    "bigl", "bigr", "Bigl", "Bigr", "biggl", "biggr", "Biggl", "Biggr"].includes(name)) {
+                    return takeDelimiter();
+                }
+                if (name === "begin") return environment(depth + 1);
+                if (Object.hasOwn(FONT_VARIANTS, name)) {
+                    const node = m("mstyle");
+                    node.setAttribute("mathvariant", FONT_VARIANTS[name]);
+                    const child = atom(depth + 1);
+                    if (!child) throw new Error("Missing font argument");
+                    node.append(child);
+                    return node;
+                }
+                if (["displaystyle", "textstyle", "scriptstyle", "scriptscriptstyle"].includes(name)) return null;
+                if (["frac", "dfrac", "tfrac", "sqrt", "binom", "dbinom", "tbinom"].includes(name)) {
+                    let rootIndex = null;
+                    skip();
+                    if (name === "sqrt" && expression[i] === "[") {
+                        i++;
+                        // Root indices are restricted to a short, ordinary math group.
+                        rootIndex = m("mrow");
+                        while (expression[i] !== "]") {
+                            skip();
+                            if (expression[i] === "]") break;
+                            if (i >= expression.length || rootIndex.children.length >= 30) {
+                                throw new Error("Invalid root index");
+                            }
+                            const index = atom(depth + 1);
+                            if (index) rootIndex.append(index);
+                        }
+                        i++;
+                        if (!rootIndex.children.length) throw new Error("Empty root index");
+                    }
+                    const formula = m(name === "sqrt" ? (rootIndex ? "mroot" : "msqrt") : "mfrac");
                     const first = atom(depth + 1);
                     if (!first) throw new Error("Missing argument");
                     formula.append(first);
-                    if (name === "frac") {
+                    if (name !== "sqrt") {
                         const second = atom(depth + 1);
                         if (!second) throw new Error("Missing denominator");
                         formula.append(second);
-                    }
+                        if (name.endsWith("binom")) {
+                            formula.setAttribute("linethickness", "0");
+                            const wrapper = m("mrow");
+                            wrapper.append(delimiter("("), formula, delimiter(")"));
+                            return wrapper;
+                        }
+                    } else if (rootIndex) formula.append(rootIndex);
+                    return formula;
+                }
+                if (name === "overset" || name === "underset" || name === "stackrel") {
+                    const mark = atom(depth + 1);
+                    const base = atom(depth + 1);
+                    if (!mark || !base) throw new Error("Missing annotation argument");
+                    const formula = m(name === "underset" ? "munder" : "mover");
+                    formula.append(base, mark);
                     return formula;
                 }
                 const accents = {
@@ -155,22 +341,30 @@ const NexusMarkdown = (() => {
                 }
                 // Text and named operators are literal MathML text, never HTML.
                 if (name === "text" || name === "operatorname") {
-                    skip();
-                    if (expression[i++] !== "{") throw new Error("Missing text group");
-                    const end = expression.indexOf("}", i);
-                    if (end < i || /[{}\\]/u.test(expression.slice(i, end))) {
-                        throw new Error("Unsupported text group");
-                    }
-                    const literal = expression.slice(i, end);
-                    i = end + 1;
-                    return m(name === "text" ? "mtext" : "mi", literal);
+                    const literal = literalGroup();
+                    const node = m(name === "text" ? "mtext" : "mi", literal);
+                    if (name === "operatorname") node.setAttribute("mathvariant", "normal");
+                    return node;
                 }
                 if (Object.hasOwn(SYMBOLS, name)) {
                     const symbol = SYMBOLS[name];
                     return m(/^\p{L}$/u.test(symbol) ? "mi" : "mo", symbol);
                 }
-                if (["sin", "cos", "tan", "log", "ln", "exp", "min", "max", "lim"].includes(name)) {
-                    return m("mi", name);
+                if (name === "pmod") {
+                    const argument = atom(depth + 1);
+                    if (!argument) throw new Error("Missing modulus");
+                    const formula = m("mrow");
+                    formula.append(space("0.5em"), delimiter("("), m("mi", "mod"),
+                        space("0.167em"), argument, delimiter(")"));
+                    return formula;
+                }
+                if (["sin", "cos", "tan", "cot", "sec", "csc", "arcsin", "arccos", "arctan",
+                    "sinh", "cosh", "tanh", "log", "ln", "exp", "min", "max", "lim",
+                    "arg", "argmin", "argmax", "sup", "inf", "det", "dim", "ker", "gcd",
+                    "Pr", "mod", "bmod"].includes(name)) {
+                    const node = m("mi", name === "bmod" ? "mod" : name);
+                    node.setAttribute("mathvariant", "normal");
+                    return node;
                 }
                 throw new Error("Unsupported command");
             }
@@ -180,7 +374,7 @@ const NexusMarkdown = (() => {
                 return m("mn", c + rest);
             }
             if (/\p{L}/u.test(c)) return m("mi", c);
-            if ("+-=<>×÷−±≤≥≈∑∫∞.,:;()[]|!".includes(c)) return m("mo", c);
+            if (/[\p{Sm}]/u.test(c) || "+-=<>×÷−±≤≥≈∑∫∞.,:;()[]|!*/\'%°?".includes(c)) return m("mo", c);
             throw new Error("Unsupported math character");
         }
 

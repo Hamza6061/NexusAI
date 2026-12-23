@@ -61,3 +61,12 @@ def markdown_script() -> FileResponse:
         media_type="application/javascript",
         headers=WORKSPACE_HEADERS,
     )
+
+
+@router.get("/chat-stream.js")
+def chat_stream_script() -> FileResponse:
+    return FileResponse(
+        WEB_DIRECTORY / "chat-stream.js",
+        media_type="application/javascript",
+        headers=WORKSPACE_HEADERS,
+    )

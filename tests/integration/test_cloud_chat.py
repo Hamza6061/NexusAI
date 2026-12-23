@@ -162,3 +162,150 @@ def test_automatic_search_requires_cloud(tmp_path: Path):
         )
 
     assert response.status_code == 400
+
+
+@pytest.mark.parametrize("completed", [True, False])
+def test_live_cloud_chat_and_memory(monkeypatch, tmp_path, completed):
+    from uuid import uuid4
+
+    def handler(request):
+        payload = json.loads(request.content)
+        assert payload["stream"] is True
+        assert "tools" not in payload
+        prompt = json.loads(payload["input"])
+        assert prompt["question"] == "Explain AI."
+        frames = [
+            {"type": "response.output_text.delta", "delta": "AI "},
+            {"type": "response.output_text.delta", "delta": "means learning."},
+        ]
+        if completed:
+            frames.append(
+                {
+                    "type": "response.completed",
+                    "response": {
+                        "status": "completed",
+                        "model": "gpt-6.2-sol",
+                        "output": [
+                            {
+                                "type": "message",
+                                "content": [
+                                    {
+                                        "type": "output_text",
+                                        "text": "AI means learning.",
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                }
+            )
+        else:
+            frames.append({"type": "response.incomplete"})
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            text="".join("data: " + json.dumps(frame) + "\n\n" for frame in frames),
+        )
+
+    def model_factory(**kwargs):
+        return OpenAIResponsesModel(
+            api_key="test-key", async_transport=httpx.MockTransport(handler), **kwargs
+        )
+
+    monkeypatch.setattr(cloud_chat, "OpenAIResponsesModel", model_factory)
+    app = create_app(
+        Settings(environment="testing", data_dir=tmp_path, cloud_enabled=True),
+        rag_factory=unavailable_local_engine,
+    )
+    headers = {"X-NexusAI-Memory": str(uuid4())}
+    with TestClient(app) as client:
+        assert client.get("/api/v1/chat/capabilities").json()["cloud_streaming"]
+        conversation = client.post(
+            "/api/v1/conversations", headers=headers, json={"title": "Live chat"}
+        )
+        assert conversation.status_code == 201
+        identifier = conversation.json()["id"]
+        response = client.post(
+            "/api/v1/chat/stream",
+            headers=headers,
+            json={"question": "Explain AI.", "conversation_id": identifier},
+        )
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/event-stream")
+        assert 'event: delta\ndata: {"text":"AI "}' in response.text
+        assert 'event: delta\ndata: {"text":"means learning."}' in response.text
+        detail = client.get("/api/v1/conversations/" + identifier, headers=headers)
+        assert detail.status_code == 200
+        if completed:
+            assert "event: result" in response.text
+            assert "event: error" not in response.text
+            assert detail.json()["summary"]["revision"] == 1
+            assert (
+                detail.json()["turns"][0]["response"]["answer"] == "AI means learning."
+            )
+        else:
+            assert "event: error" in response.text
+            assert "event: result" not in response.text
+            assert detail.json()["summary"]["revision"] == 0
+            assert detail.json()["turns"] == []
+
+
+def test_live_chat_disconnect_closes_upstream(monkeypatch, tmp_path):
+    import asyncio
+
+    from starlette.requests import Request
+    from starlette.types import Message
+
+    from nexusai.api.routes.assistant import stream_chat
+    from nexusai.api.schemas.assistant import ChatRequest
+
+    async def verify():
+        closed = asyncio.Event()
+
+        class ProviderStream(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                yield b'data: {"type":"response.output_text.delta","delta":"partial"}\n\n'
+                await asyncio.Event().wait()
+
+            async def aclose(self):
+                closed.set()
+
+        def factory(**kwargs):
+            return OpenAIResponsesModel(
+                api_key="test-key",
+                async_transport=httpx.MockTransport(
+                    lambda request: httpx.Response(
+                        200,
+                        headers={"content-type": "text/event-stream"},
+                        stream=ProviderStream(),
+                    )
+                ),
+                **kwargs,
+            )
+
+        monkeypatch.setattr(cloud_chat, "OpenAIResponsesModel", factory)
+        app = create_app(
+            Settings(environment="testing", data_dir=tmp_path, cloud_enabled=True),
+            rag_factory=unavailable_local_engine,
+        )
+        request = Request(
+            {
+                "type": "http",
+                "scheme": "http",
+                "server": ("testserver", 80),
+                "path": "/api/v1/chat/stream",
+                "headers": [],
+                "app": app,
+            }
+        )
+        response = await stream_chat(request, ChatRequest(question="Explain AI."))
+
+        async def disconnect(message: Message) -> None:
+            if b"event: delta" in message.get("body", b""):
+                raise OSError("Client disconnected")
+
+        with pytest.raises(OSError):
+            await asyncio.wait_for(response.stream_response(disconnect), timeout=3)
+        await asyncio.wait_for(closed.wait(), timeout=2)
+
+    asyncio.run(verify())

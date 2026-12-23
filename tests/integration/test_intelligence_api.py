@@ -607,6 +607,7 @@ def test_workspace_assets(client):
         ("/workspace.css", "text/css"),
         ("/workspace.js", "application/javascript"),
         ("/markdown.js", "application/javascript"),
+        ("/chat-stream.js", "application/javascript"),
     ):
         response = client.get(path)
 
@@ -618,6 +619,7 @@ def test_workspace_assets(client):
     workspace = client.get("/")
     assert "Intelligence Studio" in workspace.text
     assert 'src="/markdown.js"' in workspace.text
+    assert 'src="/chat-stream.js"' in workspace.text
     assert "img-src 'self' blob:" in workspace.headers["content-security-policy"]
     assert "script-src 'self'" in workspace.headers["content-security-policy"]
 

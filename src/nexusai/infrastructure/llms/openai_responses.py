@@ -1,8 +1,11 @@
 """Cloud language model integration using the OpenAI Responses API."""
 
+import asyncio
+import json
 import os
 import re
 from base64 import b64encode
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from html import unescape
 from time import perf_counter
@@ -70,6 +73,7 @@ class OpenAIResponsesModel:
         model: str = DEFAULT_MODEL,
         api_key: str | None = None,
         transport: httpx.BaseTransport | None = None,
+        async_transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._model = model
         self._api_key = api_key or os.getenv("OPENAI_API_KEY")
@@ -78,6 +82,7 @@ class OpenAIResponsesModel:
             raise ModelUnavailableError("OpenAI API key is not configured.")
 
         self._transport = transport
+        self._async_transport = async_transport
 
     @property
     def model_key(self) -> str:
@@ -122,6 +127,107 @@ class OpenAIResponsesModel:
             payload["max_tool_calls"] = 3
 
         return self._request(payload, web_search=web_search, auto_search=auto_search)
+
+    async def stream_complete(
+        self, *, system_prompt: str, user_prompt: str
+    ) -> AsyncGenerator[str | CloudResult, None]:
+        """Stream tool-free text; only a completed response is authoritative."""
+        payload = {
+            "model": self._model,
+            "instructions": system_prompt,
+            "input": user_prompt,
+            "store": False,
+            "reasoning": {"effort": "low"},
+            "max_output_tokens": 4000,
+            "stream": True,
+        }
+        started = perf_counter()
+        result: CloudResult | None = None
+        size = 0
+        try:
+            async with (
+                asyncio.timeout(240),
+                httpx.AsyncClient(
+                    timeout=180.0,
+                    transport=self._async_transport,
+                    trust_env=False,
+                    follow_redirects=False,
+                ) as client,
+            ):
+                async with client.stream(
+                    "POST",
+                    API_URL,
+                    headers={
+                        "Authorization": f"Bearer {self._api_key}",
+                        "Accept": "text/event-stream",
+                    },
+                    json=payload,
+                ) as response:
+                    response.raise_for_status()
+                    if not response.headers.get("content-type", "").startswith(
+                        "text/event-stream"
+                    ):
+                        raise ModelUnavailableError(
+                            "Invalid cloud stream content type."
+                        )
+                    lines: list[str] = []
+                    event_size = 0
+                    async for line in response.aiter_lines():
+                        if line.startswith("data:"):
+                            value = line[5:].lstrip(" ")
+                            event_size += len(value)
+                            if event_size > 1_000_000 or len(lines) >= 1024:
+                                raise ModelUnavailableError(
+                                    "Cloud event exceeds limit."
+                                )
+                            lines.append(value)
+                        elif not line and lines:
+                            data = json.loads("\n".join(lines))
+                            lines.clear()
+                            event_size = 0
+                            if not isinstance(data, dict):
+                                raise ModelUnavailableError("Invalid cloud event.")
+                            event = data.get("type")
+                            if event == "response.output_text.delta":
+                                delta = data.get("delta")
+                                if not isinstance(delta, str):
+                                    raise ModelUnavailableError("Invalid cloud delta.")
+                                size += len(delta)
+                                if size > 200_000:
+                                    raise ModelUnavailableError(
+                                        "Cloud answer exceeds limit."
+                                    )
+                                if delta:
+                                    yield delta
+                            elif event == "response.completed":
+                                result = self._parse_response(
+                                    data.get("response"), started
+                                )
+                                if (
+                                    result.citations
+                                    or len(result.generation.text) > 200_000
+                                    or result.generation.model_key != self.model_key
+                                ):
+                                    raise ModelUnavailableError(
+                                        "Unexpected cloud response."
+                                    )
+                                break
+                            elif event in {
+                                "response.failed",
+                                "response.incomplete",
+                                "error",
+                            }:
+                                raise ModelUnavailableError(
+                                    "Cloud stream was interrupted."
+                                )
+        except (httpx.HTTPError, ValueError, TimeoutError) as error:
+            raise ModelUnavailableError("Cloud streaming request failed.") from error
+
+        if result is None:
+            raise ModelUnavailableError(
+                "Cloud stream ended without a completed response."
+            )
+        yield result
 
     def analyze_image(
         self,
@@ -199,6 +305,18 @@ class OpenAIResponsesModel:
         except (httpx.HTTPError, ValueError) as error:
             raise ModelUnavailableError("Cloud inference request failed.") from error
 
+        return self._parse_response(
+            data, started, web_search=web_search, auto_search=auto_search
+        )
+
+    def _parse_response(
+        self,
+        data: object,
+        started: float,
+        *,
+        web_search: bool = False,
+        auto_search: bool = False,
+    ) -> CloudResult:
         if not isinstance(data, dict) or data.get("status") != "completed":
             raise ModelUnavailableError("Cloud inference did not complete.")
 

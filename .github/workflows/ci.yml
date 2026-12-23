@@ -78,7 +78,8 @@ jobs:
           node --version
           node --check src/nexusai/api/web/markdown.js
           node --check src/nexusai/api/web/workspace.js
-          node --test tests/frontend/test_markdown.cjs
+          node --check src/nexusai/api/web/chat-stream.js
+          node --test tests/frontend/*.cjs
 
       - name: Audit dependency vulnerabilities
         run: |

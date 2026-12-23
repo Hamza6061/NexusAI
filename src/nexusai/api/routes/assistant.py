@@ -2,14 +2,15 @@
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator
-from contextlib import suppress
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import aclosing, suppress
 from typing import cast
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
+from starlette.types import Send
 
 from nexusai.api.conversation_memory import (
     ConversationDetailResponse,
@@ -25,7 +26,11 @@ from nexusai.api.routes.streaming import _encode_event
 from nexusai.api.schemas.assistant import ChatRequest, ChatResponse
 from nexusai.application.services.assistant import AssistantService
 from nexusai.core.config import Settings
-from nexusai.core.exceptions import ConversationConflictError, NexusAIError
+from nexusai.core.exceptions import (
+    ConversationConflictError,
+    ModelUnavailableError,
+    NexusAIError,
+)
 from nexusai.infrastructure.repositories.conversation_store import MAX_TURNS, StoredTurn
 from nexusai.infrastructure.search.searxng import SearxngSearchProvider
 
@@ -250,6 +255,7 @@ def chat_capabilities(request: Request) -> dict[str, bool]:
 
     return {
         "general": True,
+        "cloud_streaming": settings.cloud_enabled,
         "documents": True,
         "web": settings.web_search_enabled,
         "combined": settings.web_search_enabled,
@@ -269,6 +275,101 @@ def chat(
     return _answer(request, payload)
 
 
+def _can_stream_cloud(settings: Settings, payload: ChatRequest) -> bool:
+    return (
+        settings.cloud_enabled
+        and payload.mode == "general"
+        and not payload.auto_search
+        and not payload.save_research
+        and payload.document_id is None
+        and payload.page_number is None
+    )
+
+
+async def _live_chat(
+    request: Request, payload: ChatRequest, settings: Settings
+) -> AsyncGenerator[str, None]:
+    from nexusai.api.cloud_chat import stream_cloud
+
+    memory = None
+    history: tuple[dict[str, str], ...] = ()
+    if payload.conversation_id is not None:
+        store, owner = await run_in_threadpool(memory_access, request)
+        identifier = str(payload.conversation_id)
+        conversation = await run_in_threadpool(store.get, owner, identifier)
+        revision = conversation.summary.revision
+        if revision >= MAX_TURNS:
+            raise ConversationConflictError()
+        history = conversation_context(conversation)
+        memory = (store, owner, identifier, revision)
+
+    # One producer owns the upstream HTTP connection. A bounded queue supplies
+    # backpressure and lets the downstream connection send periodic heartbeats.
+    queue: asyncio.Queue[str | ChatResponse | Exception | None] = asyncio.Queue(
+        maxsize=8
+    )
+
+    async def produce() -> None:
+        try:
+            async with aclosing(
+                stream_cloud(payload, settings.cloud_model, history=history)
+            ) as events:
+                async for event in events:
+                    await queue.put(event)
+            await queue.put(None)
+        except Exception as error:
+            await queue.put(error)
+
+    producer = asyncio.create_task(produce())
+    try:
+        while True:
+            try:
+                event = await asyncio.wait_for(queue.get(), timeout=2.0)
+            except TimeoutError:
+                yield ": keep-alive\n\n"
+                continue
+            if isinstance(event, Exception):
+                raise event
+            if event is None:
+                raise ModelUnavailableError("Cloud stream ended without a result.")
+            if isinstance(event, str):
+                yield _encode_event("delta", {"text": event})
+                continue
+
+            if memory is not None:
+                store, owner, identifier, revision = memory
+                await run_in_threadpool(
+                    store.append,
+                    owner,
+                    identifier,
+                    revision,
+                    StoredTurn(
+                        question=payload.question,
+                        mode=payload.mode,
+                        document_id=None,
+                        response_json=event.model_dump_json(),
+                        cloud_context=event.answered,
+                    ),
+                )
+            yield _encode_event("result", event.model_dump(mode="json"))
+            return
+    finally:
+        producer.cancel()
+        with suppress(asyncio.CancelledError):
+            await producer
+
+
+class _ClosingStreamingResponse(StreamingResponse):
+    """Close the generator promptly even if sending to a client fails."""
+
+    async def stream_response(self, send: Send) -> None:
+        try:
+            await super().stream_response(send)
+        finally:
+            if isinstance(self.body_iterator, AsyncGenerator):
+                await self.body_iterator.aclose()
+
+
 async def _stream_chat(
     request: Request,
     payload: ChatRequest,
@@ -276,9 +377,17 @@ async def _stream_chat(
 
     yield _encode_event("processing", {"status": "processing"})
 
-    task = asyncio.create_task(run_in_threadpool(_answer, request, payload))
+    task: asyncio.Task[ChatResponse] | None = None
 
     try:
+        settings = cast(Settings, request.app.state.settings)
+        if _can_stream_cloud(settings, payload):
+            async with aclosing(_live_chat(request, payload, settings)) as events:
+                async for event in events:
+                    yield event
+            return
+
+        task = asyncio.create_task(run_in_threadpool(_answer, request, payload))
         while not task.done():
             done, _ = await asyncio.wait({task}, timeout=2.0)
 
@@ -316,11 +425,12 @@ async def _stream_chat(
         )
 
     finally:
-        if not task.done():
-            task.cancel()
+        if task is not None:
+            if not task.done():
+                task.cancel()
 
-        with suppress(asyncio.CancelledError, Exception):
-            await task
+            with suppress(asyncio.CancelledError, Exception):
+                await task
 
 
 @router.post("/chat/stream", response_class=StreamingResponse)
@@ -331,7 +441,7 @@ async def stream_chat(
 
     _check_local_request(request)
 
-    return StreamingResponse(
+    return _ClosingStreamingResponse(
         _stream_chat(request, payload),
         media_type="text/event-stream",
         headers={
