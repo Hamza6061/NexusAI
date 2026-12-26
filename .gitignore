@@ -266,3 +266,8 @@ __marimo__/
 # Production deployment secrets (never commit)
 /deploy/secrets/
 !/.env.deploy.example
+
+# Private recovery artifacts (keep outside the repository)
+*.nexusai-backup.zip
+.nexusai-capture-*
+.restore-drill-*/

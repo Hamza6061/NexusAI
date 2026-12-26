@@ -28,3 +28,10 @@ typing, tests, coverage, offline agent regression, browser tests, wheel
 validation and vulnerability auditing. See
 [CI quality gates](docs/development/continuous-integration.md) for local checks
 and the scope of CI versus private deployment smoke checks.
+
+## Private deployment recovery
+
+Use the [offline backup and restore-verification runbook](docs/deployment/backup-recovery.md)
+to capture the stopped application data volume, resume service and test an
+isolated temporary reconstruction. The archive contains private data: keep it
+on encrypted storage outside the repository. This drill never replaces live data.

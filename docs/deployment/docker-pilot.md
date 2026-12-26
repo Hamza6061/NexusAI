@@ -160,7 +160,8 @@ libraries, conversations, research, quota records and audit information.
 The Caddy volumes hold TLS material. Back up the app volume while the app
 is stopped (including DBs and indexes together), encrypt the backup, check
 restore on a separate deployment before upgrades, and restrict access.
-Do not share the logs or backups without reviewing private content.
+Follow the [private recovery runbook](backup-recovery.md) for the offline
+backup and isolated verification commands. Do not share private logs or backups.
 
 Use the existing offline admin CLI with the application stopped:
 

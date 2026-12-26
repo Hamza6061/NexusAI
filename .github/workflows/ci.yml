@@ -74,8 +74,8 @@ jobs:
       - name: Run engineering quality gates
         id: quality
         run: |
-          .venv/bin/python -m ruff check scripts/verify_wheel.py
-          .venv/bin/python -m ruff format --check scripts/verify_wheel.py
+          .venv/bin/python -m ruff check scripts/verify_wheel.py deploy/recovery.py
+          .venv/bin/python -m ruff format --check scripts/verify_wheel.py deploy/recovery.py
           .venv/bin/python -m pre_commit run --all-files --verbose
 
       - name: Report branch-aware test coverage
