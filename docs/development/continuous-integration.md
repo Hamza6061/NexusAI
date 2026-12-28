@@ -15,6 +15,7 @@ repository permissions. It does not require deployment credentials.
 | Agent regression | A scripted regression fails, the report is empty, or its offline/zero-paid-call contract is not met. |
 | Browser | Any workspace JavaScript syntax check or frontend test fails. |
 | Distribution | Offline wheel build fails or its Python/browser files differ from the checkout. Unexpected wheel payload, duplicate entries or invalid ZIP contents also fail the gate. |
+| Container security policy | Invalid baseline, expired review, failed policy fixtures or invalid scanner shell syntax. |
 | Vulnerability audit | The existing OSV dependency audit reports a vulnerability or cannot complete. |
 
 No separate test run is needed for the coverage report; it uses the existing
@@ -68,3 +69,11 @@ still consumes GitHub Actions allowance according to repository settings.
 A successful workflow provides evidence about that commit. It does not enforce
 a protected branch or prove the application is free of security issues. GitHub
 branch protection and required checks are separate repository settings.
+
+## Container security boundary
+
+CI validates the container security policy and its deterministic
+regression fixtures. Actual image vulnerability scanning remains
+a separate deployment-host requirement.
+
+See [container security](../deployment/container-security.md).

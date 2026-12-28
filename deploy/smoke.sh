@@ -36,7 +36,7 @@ fi
 marker=$("${compose[@]}" exec -T app python -c \
     'from tempfile import NamedTemporaryFile; f=NamedTemporaryFile(dir="/app/data",prefix=".container-smoke-",delete=False); f.write(b"nexusai-persistence"); f.close(); print(f.name)')
 "${compose[@]}" restart app
-"${compose[@]}" up -d --wait --wait-timeout 180
+"${compose[@]}" up -d --no-build --pull never --no-recreate --no-deps --wait --wait-timeout 180 app
 "${compose[@]}" exec -T app python -c \
     'from pathlib import Path; import sys; p=Path(sys.argv[1]); assert p.read_bytes()==b"nexusai-persistence"; p.unlink()' \
     "$marker"

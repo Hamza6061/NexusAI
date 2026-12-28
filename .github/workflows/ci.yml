@@ -74,8 +74,8 @@ jobs:
       - name: Run engineering quality gates
         id: quality
         run: |
-          .venv/bin/python -m ruff check scripts/verify_wheel.py deploy/recovery.py
-          .venv/bin/python -m ruff format --check scripts/verify_wheel.py deploy/recovery.py
+          .venv/bin/python -m ruff check scripts/verify_wheel.py deploy/recovery.py deploy/security_gate.py
+          .venv/bin/python -m ruff format --check scripts/verify_wheel.py deploy/recovery.py deploy/security_gate.py
           .venv/bin/python -m pre_commit run --all-files --verbose
 
       - name: Report branch-aware test coverage
@@ -140,6 +140,34 @@ jobs:
             --wheel-dir "$WHEEL_DIR" .
           .venv/bin/python scripts/verify_wheel.py "$WHEEL_DIR"
 
+      - name: Verify container security policy
+        id: security
+        run: |
+          bash -n deploy/security_scan.sh
+          .venv/bin/python -m pytest tests/unit/test_container_security_gate.py -q
+          .venv/bin/python - <<'PYTHON'
+          import json
+          from datetime import UTC, datetime
+          from pathlib import Path
+          from deploy.security_gate import baseline_keys
+
+          baseline = json.loads(
+              Path("deploy/security_baseline.json").read_text()
+          )
+          deadline = datetime.fromisoformat(baseline["review_by"]).date()
+          if datetime.now(UTC).date() > deadline:
+              raise SystemExit("Security baseline review expired.")
+
+          if set(baseline["images"]) != {"app", "proxy"}:
+              raise SystemExit("Invalid security baseline image set.")
+
+          for image, groups in baseline["images"].items():
+              findings = baseline_keys(groups)
+              print(f"{image}: {len(findings)} tracked findings")
+
+          print("PASS: Container security policy validated.")
+          PYTHON
+
       - name: Audit dependency vulnerabilities
         id: audit
         run: |
@@ -155,6 +183,7 @@ jobs:
           AGENTS: ${{ steps.agents.outcome }}
           FRONTEND: ${{ steps.frontend.outcome }}
           WHEEL: ${{ steps.wheel.outcome }}
+          SECURITY: ${{ steps.security.outcome }}
           AUDIT: ${{ steps.audit.outcome }}
         run: |
           {
@@ -168,5 +197,6 @@ jobs:
             echo "| Offline agent evaluation | ${AGENTS:-not run} |"
             echo "| Browser syntax and tests | ${FRONTEND:-not run} |"
             echo "| Distribution wheel | ${WHEEL:-not run} |"
+            echo "| Container security policy | ${SECURITY:-not run} |"
             echo "| Vulnerability audit | ${AUDIT:-not run} |"
           } >> "$GITHUB_STEP_SUMMARY"

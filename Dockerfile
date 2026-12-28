@@ -1,8 +1,9 @@
 # syntax=docker/dockerfile:1
-FROM python:3.12-slim-bookworm AS builder
+FROM python:3.12-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS builder
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1
 WORKDIR /build
 RUN python -m venv /opt/venv
+RUN /opt/venv/bin/python -m pip install --only-binary=:all: pip==26.3.1 setuptools==84.2.1
 ENV PATH="/opt/venv/bin:$PATH"
 # The Linux CPU wheel avoids installing CUDA on a CPU-only server.
 # Override this version only after testing the complete RAG stack.
@@ -12,7 +13,7 @@ COPY pyproject.toml README.md LICENSE ./
 COPY src/ ./src/
 RUN pip install --only-binary=:all: '.[rag]' && pip check
 
-FROM python:3.12-slim-bookworm AS runtime
+FROM python:3.12-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS runtime
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libgomp1 ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
@@ -36,6 +37,10 @@ COPY --from=builder /opt/venv /opt/venv
 COPY configs/embedding-model-lock.json configs/embedding-model-lock.json
 COPY deploy/container.py deploy/container.py
 COPY models/container-minilm/ /home/nexus/.cache/nexusai/models/all-MiniLM-L6-v2/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/
+# Remove redundant global pip and its outdated bundled wheel.
+RUN /usr/local/bin/python -m pip --disable-pip-version-check \
+    --no-cache-dir uninstall -y pip \
+    && rm -f /usr/local/lib/python3.12/ensurepip/_bundled/pip-25.0.1-py3-none-any.whl
 USER 10001:10001
 RUN python deploy/container.py verify-model \
     && python -m pip check

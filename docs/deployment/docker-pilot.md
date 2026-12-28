@@ -119,6 +119,11 @@ being provisioned, wait and retry once the origin is healthy.
 
 ## 4. Host a private HTTPS pilot
 
+**Deployment restriction:** External hosting is currently blocked pending remediation of critical/high vulnerabilities, strict container scanning and independent security review. The following instructions are retained for future approved deployments.
+
+See [container security](container-security.md).
+
+
 Deploy the same reviewed commit to a Linux VM, prepare the same verified
 model (or transfer just the staged verified files via a trusted channel),
 and create new deployment secrets on that host. Do not copy the development

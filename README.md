@@ -35,3 +35,12 @@ Use the [offline backup and restore-verification runbook](docs/deployment/backup
 to capture the stopped application data volume, resume service and test an
 isolated temporary reconstruction. The archive contains private data: keep it
 on encrypted storage outside the repository. This drill never replaces live data.
+
+## Container security
+
+NexusAI provides hardened container images, SPDX software
+inventories, SARIF vulnerability reports and automated
+security regression policies.
+
+See [container security and vulnerability management](docs/deployment/container-security.md)
+for scanning, baseline review and deployment restrictions.

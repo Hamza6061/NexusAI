@@ -1,0 +1,89 @@
+{
+  "review_by": "2027-01-10",
+  "scope": "Observed private-pilot regression baseline; not release approval.",
+  "images": {
+    "app": [
+      {
+        "package": "pkg:deb/debian/perl@5.40.1-6%2Bdeb13u1?os_distro=trixie&os_name=debian&os_version=13",
+        "severity": "CRITICAL",
+        "ids": [
+          "CVE-2026-151128",
+          "CVE-2026-151129"
+        ],
+        "reason": "Essential Debian package; no fix reported."
+      },
+      {
+        "package": "pkg:deb/debian/perl@5.40.1-6%2Bdeb13u1?os_distro=trixie&os_name=debian&os_version=13",
+        "severity": "HIGH",
+        "ids": [
+          "CVE-2026-148636"
+        ],
+        "reason": "Essential Debian package; no fix reported."
+      },
+      {
+        "package": "pkg:pypi/setuptools@70.3.0",
+        "severity": "HIGH",
+        "ids": [
+          "CVE-2025-47273"
+        ],
+        "reason": "Pip vendored BOM reference; applicability under review."
+      }
+    ],
+    "proxy": [
+      {
+        "package": "pkg:golang/stdlib@1.27.3",
+        "severity": "HIGH",
+        "ids": [
+          "CVE-2026-97050",
+          "CVE-2026-97048",
+          "CVE-2026-97047",
+          "CVE-2026-97044"
+        ],
+        "reason": "Compiled Caddy dependency; upstream update required."
+      },
+      {
+        "package": "pkg:golang/golang.org/x/net@0.60.0",
+        "severity": "HIGH",
+        "ids": [
+          "CVE-2026-97047",
+          "CVE-2026-97044",
+          "CVE-2026-78661"
+        ],
+        "reason": "Compiled Caddy dependency; upstream update required."
+      },
+      {
+        "package": "pkg:apk/alpine/busybox@1.37.0-r35?os_name=alpine&os_version=3.24",
+        "severity": "HIGH",
+        "ids": [
+          "CVE-2026-140044",
+          "CVE-2026-124747"
+        ],
+        "reason": "Patched versions unavailable in configured repositories."
+      },
+      {
+        "package": "pkg:apk/alpine/musl@1.2.6-r3?os_name=alpine&os_version=3.24",
+        "severity": "HIGH",
+        "ids": [
+          "CVE-2026-107891"
+        ],
+        "reason": "Patched version unavailable in configured repositories."
+      },
+      {
+        "package": "pkg:golang/github.com/klauspost/compress@1.20.1",
+        "severity": "HIGH",
+        "ids": [
+          "CVE-2026-116591"
+        ],
+        "reason": "Compiled Caddy dependency; upstream update required."
+      },
+      {
+        "package": "pkg:golang/github.com/go-jose/go-jose/v3@3.0.5",
+        "severity": "HIGH",
+        "ids": [
+          "CVE-2026-116587"
+        ],
+        "reason": "No fix reported by scanner."
+      }
+    ]
+  }
+}

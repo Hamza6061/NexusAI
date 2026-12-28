@@ -67,7 +67,9 @@ services:
       options: {max-size: "10m", max-file: "3"}
 
   proxy:
-    image: caddy:2-alpine
+    build:
+      context: ./deploy/proxy
+    image: nexusai:private-proxy
     restart: unless-stopped
     depends_on:
       app:
