@@ -16,53 +16,108 @@
     <p id="workspace-startup-status">Connecting securely to your workspace…</p>
     <a href="/">Reload workspace</a>
 </section>
-<aside id="sidebar">
-    <div class="brand">
-        <div class="logo">N</div>
-        <div><strong>Nexumetria</strong><small>Intelligence Studio</small></div>
+<aside id="sidebar" aria-label="Workspace navigation">
+    <div class="sidebar-heading">
+        <div class="brand">
+            <div class="logo" aria-hidden="true">N</div>
+            <div><strong>Nexumetria</strong><small>Intelligence Studio</small></div>
+        </div>
+        <button id="close-sidebar" class="icon-button" type="button" aria-label="Close navigation">×</button>
     </div>
-    <button id="new-chat" class="primary">+ New conversation</button>
-    <h3>Conversations</h3>
-    <div id="history"></div>
-    <div class="toolbar">
-        <button id="rename-chat">Rename</button>
-        <button id="delete-chat">Delete</button>
-    </div>
-    <h3>Knowledge library</h3>
-    <label class="upload">
-        + Add PDF or TXT
-        <input id="files" type="file" accept=".pdf,.txt" multiple hidden>
-    </label>
-    <select id="documents">
-        <option value="">All documents</option>
-    </select>
-    <p id="library-status" class="muted"></p>
-    <h3>Saved web research</h3>
-    <button id="clear-research">Clear saved research</button>
-    <section id="usage-panel" hidden aria-label="Account usage">
-        <h3>Account usage</h3>
-        <dl id="usage-values" class="usage-values"></dl>
-        <p id="usage-note" class="muted" role="status"></p>
-        <button id="refresh-usage" type="button">Refresh usage</button>
+    <button id="new-chat" class="primary new-chat" type="button"><span aria-hidden="true">+</span> New conversation</button>
+    <nav class="workspace-nav" aria-label="Workspace">
+        <button id="nav-chat" type="button" aria-controls="messages" aria-current="page">Assistant</button>
+        <button id="nav-library" type="button" aria-controls="library-view">Knowledge library</button>
+        <button id="nav-usage" type="button" aria-controls="usage-view">Account usage</button>
+    </nav>
+    <section class="conversation-section" aria-labelledby="conversation-heading">
+        <h2 id="conversation-heading" class="section-label">Conversations</h2>
+        <label class="visually-hidden" for="history-filter">Search conversations</label>
+        <input id="history-filter" type="search" placeholder="Search conversations" autocomplete="off" maxlength="100">
+        <div id="history" aria-label="Conversation list"></div>
+        <p id="history-empty" class="muted" hidden></p>
+        <div class="toolbar history-actions">
+            <button id="rename-chat" type="button">Rename</button>
+            <button id="delete-chat" type="button">Delete</button>
+        </div>
+        <p id="conversation-status" class="muted action-status" role="status"></p>
     </section>
     <div class="sidebar-bottom">
-        <a class="landing-link" href="/welcome">About Nexumetria</a>
+        <details class="workspace-settings">
+            <summary>Workspace settings</summary>
+            <div class="settings-controls">
+                <label id="remember-label"><input type="checkbox" id="remember"> Save chats on this device</label>
+                <label><input type="checkbox" id="server-memory"> <span id="server-memory-label">Enable local server memory</span></label>
+                <button id="clear" type="button">Clear chat history</button>
+                <button id="clear-research" type="button">Clear saved research</button>
+                <p id="settings-status" class="muted action-status" role="status"></p>
+            </div>
+        </details>
         <a id="account-link" href="/accounts" hidden>Private account</a>
         <a id="admin-link" href="/admin" hidden>Administration</a>
-        <label id="remember-label"><input type="checkbox" id="remember"> Save chats on this device</label>
-        <label><input type="checkbox" id="server-memory"> <span id="server-memory-label">Enable local server memory</span></label>
-        <button id="clear">Clear chat history</button>
+        <a class="landing-link" href="/welcome">About Nexumetria</a>
     </div>
 </aside>
-<main>
-    <header>
-        <button id="toggle-sidebar" aria-label="Toggle sidebar">☰</button>
-        <span>Nexumetria Assistant</span>
-        <span id="health" class="status">Connecting</span>
+<button id="sidebar-backdrop" type="button" aria-label="Close navigation" hidden></button>
+<main id="workspace-main">
+    <header class="workspace-header">
+        <div class="header-title">
+            <button id="toggle-sidebar" class="icon-button" type="button" aria-label="Toggle navigation" aria-controls="sidebar" aria-expanded="true">☰</button>
+            <div class="header-context">
+                <strong id="view-title">Nexumetria Assistant</strong>
+                <span id="active-conversation-title" class="active-conversation-title" hidden></span>
+            </div>
+        </div>
+        <span id="health" class="status" role="status">Connecting</span>
     </header>
-    <section id="messages" aria-live="polite"></section>
+    <section id="messages" aria-label="Conversation" aria-live="polite"></section>
+    <section id="library-view" class="workspace-view" aria-labelledby="library-heading" hidden>
+        <div class="view-content">
+            <div class="view-heading">
+                <div><h1 id="library-heading" tabindex="-1">Knowledge library</h1>
+                    <p>Find indexed documents and start conversations grounded in your own sources.</p></div>
+                <div class="view-actions">
+                    <button id="refresh-library" type="button">Refresh</button>
+                    <button id="upload-documents" class="primary" type="button">+ Add PDF or TXT</button>
+                    <input id="files" type="file" accept=".pdf,.txt" multiple hidden>
+                </div>
+            </div>
+            <div class="library-panel">
+                <div class="panel-heading">
+                    <div><h2>Indexed documents</h2><p id="library-status" class="muted" role="status">Loading documents…</p></div>
+                    <div class="filter-field">
+                        <label class="visually-hidden" for="document-filter">Search indexed documents</label>
+                        <input id="document-filter" type="search" placeholder="Search by filename" maxlength="100" autocomplete="off">
+                    </div>
+                </div>
+                <div id="document-list" class="document-list"></div>
+                <p id="document-empty" class="empty-state" hidden></p>
+                <p id="upload-status" class="muted" role="status"></p>
+            </div>
+            <p class="view-note">PDF and TXT files can be indexed locally. Selected excerpts may be sent to your configured AI provider for answers in cloud modes. Only upload information you are authorised to use.</p>
+        </div>
+    </section>
+    <section id="usage-view" class="workspace-view" aria-labelledby="usage-heading" hidden>
+        <div class="view-content">
+            <div class="view-heading">
+                <div><h1 id="usage-heading" tabindex="-1">Account usage</h1>
+                    <p>Review measured usage, account allowances and estimated cloud costs.</p></div>
+                <button id="refresh-usage" type="button">Refresh usage</button>
+            </div>
+            <p id="usage-status" class="empty-state" role="status">Checking usage availability…</p>
+            <section id="usage-panel" hidden aria-label="Account usage report">
+                <div id="usage-cards" class="usage-cards"></div>
+                <div class="library-panel usage-detail">
+                    <h2>Detailed usage</h2>
+                    <dl id="usage-values" class="usage-values"></dl>
+                </div>
+                <p id="usage-note" class="view-note" role="status"></p>
+            </section>
+        </div>
+    </section>
     <section id="composer">
         <form id="chat-form">
+            <label class="visually-hidden" for="question">Ask Nexumetria</label>
             <textarea id="question" maxlength="1000" rows="3"
                 placeholder="Ask Nexumetria anything..." required></textarea>
             <div id="vision-preview" hidden>
@@ -89,6 +144,14 @@
                 </select>
                 <button type="button" id="stop" hidden>■ Stop</button>
                 <button type="submit" class="primary" id="send">Send ↑</button>
+            </div>
+            <div id="document-scope" class="document-scope" hidden>
+                <label for="documents">Document scope</label>
+                <select id="documents">
+                    <option value="">All documents</option>
+                </select>
+                <button id="open-library" type="button">Open library</button>
+                <p id="scope-warning" class="muted" role="status" hidden>Previous selection unavailable. Choose a document scope.</p>
             </div>
             <label id="agent-memory-label" hidden>
                 <input type="checkbox" id="agent-memory"> Use agent memory

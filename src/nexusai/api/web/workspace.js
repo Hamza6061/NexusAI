@@ -16,6 +16,13 @@ let pendingImage = null;
 let pendingImageURL = null;
 let usageEnabled = null;
 let usageRevision = 0;
+let libraryRevision = 0;
+let libraryRecords = [];
+let libraryReady = false;
+let libraryUploading = false;
+let scopeNeedsReview = false;
+let activeView = "chat";
+const compactLayout = window.matchMedia("(max-width: 760px)");
 const workspace = NexusWorkspace.createClient({
     onInvalid() {
         document.body.classList.add("initializing");
@@ -23,17 +30,35 @@ const workspace = NexusWorkspace.createClient({
         liveController?.abort();
         chats = [];
         active = null;
+        closeWorkspaceNavigation();
+        $("history-filter").value = "";
+        $("conversation-status").textContent = "";
+        $("active-conversation-title").textContent = "";
+        $("active-conversation-title").hidden = true;
+        $("settings-status").textContent = "";
+        $("history-empty").hidden = true;
         $("history").replaceChildren();
         $("messages").replaceChildren();
+        libraryRevision++;
+        libraryRecords = [];
+        libraryReady = false;
+        scopeNeedsReview = false;
+        $("document-filter").value = "";
+        $("document-list").replaceChildren();
+        $("document-empty").hidden = true;
+        $("library-status").textContent = "";
+        $("upload-status").textContent = "";
         $("documents").replaceChildren();
+        $("scope-warning").hidden = true;
         $("question").value = "";
         $("agent-memory").checked = false;
         $("files").value = "";
         usageRevision++;
-        $("usage-values").replaceChildren();
-        $("usage-note").textContent = "";
-        $("usage-panel").hidden = true;
+        clearUsage();
+        $("usage-status").textContent = "";
+        $("account-link").hidden = true;
         $("admin-link").hidden = true;
+        $("notice").textContent = "";
         clearImage();
     }
 });
@@ -48,36 +73,131 @@ function element(tag, text, className) {
 async function api(url, options = {}) {
     const response = await workspace.request(url, options);
     const data = await response.json();
+    if (workspace.closed) throw new Error("Workspace closed.");
     if (!response.ok) {
         throw new Error(data.message || data.detail?.message || "Request failed: " + response.status);
     }
     return data;
 }
 
-async function loadUsage() {
-    if (!workspace.isolated || workspace.closed || usageEnabled === false) return;
+const views = {
+    chat: {title: "Nexumetria Assistant", content: "messages", focus: "question"},
+    library: {title: "Knowledge library", content: "library-view", focus: "library-heading"},
+    usage: {title: "Account usage", content: "usage-view", focus: "usage-heading"}
+};
+
+function setSidebarOpen(open, restoreFocus = false) {
+    $("sidebar").hidden = !open;
+    $("toggle-sidebar").setAttribute("aria-expanded", String(open));
+    const drawer = open && compactLayout.matches;
+    $("sidebar-backdrop").hidden = !drawer;
+    $("workspace-main").inert = drawer;
+    if (drawer) $("close-sidebar").focus();
+    else if (restoreFocus) $("toggle-sidebar").focus();
+}
+
+function closeWorkspaceNavigation() {
+    $("sidebar").hidden = true;
+    $("sidebar-backdrop").hidden = true;
+    $("workspace-main").inert = false;
+    $("toggle-sidebar").setAttribute("aria-expanded", "false");
+}
+
+function setView(view, focus = true) {
+    if (workspace.closed || !Object.hasOwn(views, view)) return;
+    activeView = view;
+    for (const [name, config] of Object.entries(views)) {
+        $("nav-" + name).removeAttribute("aria-current");
+        $(config.content).hidden = name !== view;
+    }
+    $("nav-" + view).setAttribute("aria-current", "page");
+    $("composer").hidden = view !== "chat";
+    $("view-title").textContent = views[view].title;
+    updateConversationTitle();
+    if (compactLayout.matches) setSidebarOpen(false);
+    if (focus) $(views[view].focus).focus();
+}
+
+for (const view of Object.keys(views)) $("nav-" + view).onclick = () => setView(view);
+$("open-library").onclick = () => setView("library");
+$("toggle-sidebar").onclick = () => {
+    setSidebarOpen($("sidebar").hidden, !$("sidebar").hidden);
+};
+$("close-sidebar").onclick = () => setSidebarOpen(false, true);
+$("sidebar-backdrop").onclick = () => setSidebarOpen(false, true);
+document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && compactLayout.matches && !$("sidebar").hidden) {
+        event.preventDefault();
+        setSidebarOpen(false, true);
+    }
+});
+compactLayout.addEventListener("change", () => {
+    if (!workspace.closed) setSidebarOpen(!compactLayout.matches,
+        compactLayout.matches && $("sidebar").contains(document.activeElement));
+});
+
+function clearUsage() {
+    $("usage-values").replaceChildren();
+    $("usage-cards").replaceChildren();
+    $("usage-note").textContent = "";
+    $("usage-panel").hidden = true;
+}
+
+function usageNumber(value) {
+    if (!Number.isSafeInteger(value) || value < 0) throw new Error("Invalid usage value.");
+    return value.toLocaleString();
+}
+
+function usageDollars(value) {
+    usageNumber(value);
+    return (value / 1000000).toLocaleString("en-US", {
+        style: "currency", currency: "USD", minimumFractionDigits: 2,
+        maximumFractionDigits: 4
+    });
+}
+
+function usageCard(label, used, limit, format = usageNumber) {
+    const card = element("article", undefined, "usage-card");
+    card.append(element("h2", label));
+    card.append(element("strong", format(used)));
+    if (limit > 0) {
+        const progress = element("progress");
+        progress.max = limit;
+        progress.value = Math.min(used, limit);
+        progress.setAttribute("aria-label", label + " allowance used");
+        card.append(progress);
+    }
+    card.append(element("p", "Allowance: " + format(limit) +
+        (used > limit ? " · exceeded" : ""), "muted"));
+    return card;
+}
+
+async function loadUsage(force = false) {
+    if (workspace.closed) return;
+    if (!workspace.isolated) {
+        clearUsage();
+        $("refresh-usage").disabled = true;
+        $("usage-status").textContent = "Account usage is available when isolated account workspaces are enabled.";
+        $("usage-status").hidden = false;
+        return;
+    }
+    if (usageEnabled === false && !force) return;
     const revision = ++usageRevision;
+    $("refresh-usage").disabled = true;
     try {
         const report = await api("/api/v1/usage");
         if (workspace.closed || revision !== usageRevision) return;
         if (report.enabled === false) {
             usageEnabled = false;
-            $("usage-panel").hidden = true;
+            clearUsage();
+            $("usage-status").textContent = "Usage reporting is disabled for this workspace.";
+            $("usage-status").hidden = false;
             return;
         }
         if (report.enabled !== true) throw new Error("Invalid usage report.");
         const {daily, monthly, limits} = report;
-        const number = value => {
-            if (!Number.isSafeInteger(value) || value < 0) throw new Error("Invalid usage value.");
-            return value.toLocaleString();
-        };
-        const dollars = value => {
-            if (!Number.isSafeInteger(value) || value < 0) throw new Error("Invalid cost estimate.");
-            return (value / 1000000).toLocaleString("en-US", {
-                style: "currency", currency: "USD", minimumFractionDigits: 2,
-                maximumFractionDigits: 4
-            });
-        };
+        const number = usageNumber;
+        const dollars = usageDollars;
         const rows = [
             ["Requests today", number(daily.requests) + " / " + number(limits.requests_per_day)],
             ["Requests this month", number(monthly.requests) + " / " + number(limits.requests_per_month)],
@@ -92,24 +212,34 @@ async function loadUsage() {
             ["Reported web calls", number(monthly.web_calls)],
             ["Estimated monthly cost", dollars(monthly.estimated_microusd) + " / " + dollars(limits.account_budget_microusd)]
         ];
+        const note = "UTC resets. Estimates include reserved usage for " + number(monthly.uncertain_calls) +
+            " unconfirmed call(s). Not an OpenAI invoice or guaranteed spending cap.";
+        const cards = [
+            usageCard("Requests today", daily.requests, limits.requests_per_day),
+            usageCard("Requests this month", monthly.requests, limits.requests_per_month),
+            usageCard("Cloud calls this month", monthly.cloud_calls, limits.cloud_calls_per_month),
+            usageCard("Estimated monthly cost", monthly.estimated_microusd, limits.account_budget_microusd, dollars)
+        ];
         const values = $("usage-values");
         values.replaceChildren();
         for (const [label, value] of rows) {
             values.append(element("dt", label), element("dd", value));
         }
-        $("usage-note").textContent =
-            "UTC resets. Estimates include reserved usage for " + number(monthly.uncertain_calls) +
-            " unconfirmed call(s). Not an OpenAI invoice or guaranteed spending cap.";
+        $("usage-cards").replaceChildren(...cards);
+        $("usage-note").textContent = note;
         usageEnabled = true;
+        $("usage-status").hidden = true;
         $("usage-panel").hidden = false;
     } catch {
         if (workspace.closed || revision !== usageRevision) return;
-        $("usage-values").replaceChildren();
-        $("usage-note").textContent = "Usage report unavailable. Refresh to retry.";
-        $("usage-panel").hidden = false;
+        clearUsage();
+        $("usage-status").textContent = "Usage report unavailable. Refresh to retry.";
+        $("usage-status").hidden = false;
+    } finally {
+        if (!workspace.closed && revision === usageRevision) $("refresh-usage").disabled = false;
     }
 }
-$("refresh-usage").onclick = loadUsage;
+$("refresh-usage").onclick = () => loadUsage(true);
 
 function save() {
     if (workspace.isolated || workspace.closed) return;
@@ -230,47 +360,164 @@ function newChat() {
     };
     chats.unshift(chat);
     active = chat.id;
+    $("history-filter").value = "";
+    $("conversation-status").textContent = "";
+    setView("chat", false);
     render();
     save();
-    $("question").focus();
+    if (!document.body.classList.contains("initializing")) $("question").focus();
+}
+
+function updateConversationTitle() {
+    const title = activeView === "chat" ? current()?.title : "";
+    $("active-conversation-title").textContent = title || "";
+    $("active-conversation-title").hidden = !title || title === "New conversation";
 }
 
 function history() {
+    if (workspace.closed) return;
+    updateConversationTitle();
+    const filter = $("history-filter").value.trim().toLocaleLowerCase();
+    const visible = chats.filter(chat => chat.title.toLocaleLowerCase().includes(filter));
     $("history").replaceChildren();
-    for (const chat of chats) {
+    for (const chat of visible) {
         const button = element("button", chat.title, "history-item");
-        if (chat.id === active) button.classList.add("selected");
+        button.type = "button";
+        button.title = chat.title;
+        if (chat.id === active) {
+            button.classList.add("selected");
+            button.setAttribute("aria-current", "true");
+        }
         button.disabled = busy;
         button.onclick = () => {
+            if (busy || workspace.closed) return;
             clearImage();
             $("agent-memory").checked = false;
             updateNotice();
             active = chat.id;
+            setView("chat", false);
             render();
+            $("question").focus();
         };
         $("history").append(button);
+    }
+    $("history-empty").hidden = visible.length !== 0;
+    $("history-empty").textContent = filter ? "No matching conversations." : "No conversations yet.";
+    $("rename-chat").disabled = busy || !current();
+    $("delete-chat").disabled = busy || !current();
+}
+
+$("history-filter").oninput = history;
+
+function formatDocumentSize(value) {
+    if (!Number.isSafeInteger(value) || value < 0) return "";
+    if (value < 1024) return value + " B";
+    if (value < 1024 * 1024) return (value / 1024).toFixed(1) + " KiB";
+    return (value / (1024 * 1024)).toFixed(1) + " MiB";
+}
+
+function renderLibrary() {
+    if (workspace.closed) return;
+    const filter = $("document-filter").value.trim().toLocaleLowerCase();
+    const visible = libraryRecords.filter(doc => doc.filename.toLocaleLowerCase().includes(filter));
+    $("document-list").replaceChildren();
+    for (const doc of visible) {
+        const row = element("article", undefined, "document-row");
+        const info = element("div", undefined, "document-info");
+        info.append(element("span", doc.format === "pdf" ? "PDF" : doc.format === "txt" ? "TXT" : "FILE", "file-type"));
+        const name = element("div", undefined, "document-name");
+        name.append(element("strong", doc.filename));
+        const metadata = [formatDocumentSize(doc.size_bytes)];
+        if (Number.isSafeInteger(doc.chunk_count) && doc.chunk_count >= 0) {
+            metadata.push(doc.chunk_count.toLocaleString() + " indexed passages");
+        }
+        name.append(element("small", metadata.filter(Boolean).join(" · ") || "Indexed document"));
+        info.append(name);
+        const ask = element("button", "Ask about this");
+        ask.type = "button";
+        ask.setAttribute("aria-label", "Ask about " + doc.filename);
+        ask.disabled = busy;
+        ask.onclick = () => {
+            if (workspace.closed || busy || !libraryReady) return;
+            $("documents").value = doc.id;
+            if ($("documents").value !== doc.id) return;
+            scopeNeedsReview = false;
+            $("mode").value = "documents";
+            updateNotice();
+            setView("chat");
+        };
+        row.append(info, ask);
+        $("document-list").append(row);
+    }
+    $("document-empty").hidden = visible.length !== 0;
+    $("document-empty").textContent = !libraryReady ? "Library unavailable. Refresh to retry."
+        : filter ? "No documents match your search." : "No documents indexed yet. Add a PDF or TXT file to get started.";
+}
+
+function setDocumentScope(previous) {
+    $("documents").replaceChildren(new Option("All documents", ""));
+    for (const doc of libraryRecords) $("documents").append(new Option(doc.filename, doc.id));
+    $("documents").value = previous;
+    if (scopeNeedsReview || (previous && $("documents").selectedIndex === -1)) {
+        // A failed refresh must never silently broaden a previously selected scope.
+        scopeNeedsReview = true;
+        $("documents").selectedIndex = -1;
+    } else if ($("documents").selectedIndex === -1) {
+        $("documents").value = "";
     }
 }
 
 async function loadLibrary() {
+    if (workspace.closed) return;
+    const revision = ++libraryRevision;
+    $("refresh-library").disabled = true;
     try {
         const data = await api("/api/v1/documents");
-        const docs = Array.isArray(data) ? data : (data.documents || data.items || []);
-        const previous = $("documents").value;
-        $("documents").replaceChildren(new Option("All documents", ""));
-        for (const record of docs) {
+        if (workspace.closed || revision !== libraryRevision) return;
+        const docs = Array.isArray(data) ? data : (data.documents || data.items);
+        if (!Array.isArray(docs)) throw new Error("Invalid catalogue.");
+        const records = docs.map(record => {
             const doc = record.document || record;
-            $("documents").append(
-                new Option(doc.filename, doc.document_id || doc.id)
-            );
+            const id = doc.document_id || doc.id;
+            if (typeof doc.filename !== "string" || !doc.filename || typeof id !== "string" || !id) {
+                throw new Error("Invalid document record.");
+            }
+            return {id, filename: doc.filename, format: doc.format,
+                size_bytes: doc.size_bytes, chunk_count: record.chunk_count};
+        });
+        if (new Set(records.map(doc => doc.id)).size !== records.length) {
+            throw new Error("Duplicate document identifiers.");
         }
-        $("documents").value = previous;
-        if ($("documents").selectedIndex === -1) $("documents").value = "";
-        $("library-status").textContent = `${docs.length} indexed documents`;
-    } catch (error) {
-        $("library-status").textContent = error.message;
+        const previous = $("documents").value;
+        libraryRecords = records;
+        libraryReady = true;
+        setDocumentScope(previous);
+        $("library-status").textContent = records.length + " indexed document" + (records.length === 1 ? "" : "s");
+        renderLibrary();
+        updateNotice();
+    } catch {
+        if (workspace.closed || revision !== libraryRevision) return;
+        const previous = $("documents").value;
+        libraryRecords = [];
+        libraryReady = false;
+        setDocumentScope(previous);
+        $("library-status").textContent = "Unable to load documents.";
+        renderLibrary();
+        updateNotice();
+    } finally {
+        if (!workspace.closed && revision === libraryRevision) $("refresh-library").disabled = false;
     }
 }
+
+$("document-filter").oninput = renderLibrary;
+$("refresh-library").onclick = loadLibrary;
+$("documents").onchange = () => {
+    scopeNeedsReview = $("documents").selectedIndex < 0;
+    updateNotice();
+};
+$("upload-documents").onclick = () => {
+    if (!workspace.closed && !busy && !libraryUploading) $("files").click();
+};
 
 async function upload(file) {
     const query = new URLSearchParams({filename: file.name});
@@ -462,6 +709,8 @@ function renderMessage(message) {
 function render() {
     if (workspace.closed) return;
     history();
+    renderLibrary();
+    $("upload-documents").disabled = busy || libraryUploading;
     const container = $("messages");
     container.replaceChildren();
 
@@ -469,18 +718,22 @@ function render() {
         const welcome = element("div", undefined, "welcome");
         welcome.append(element("h1", "What would you like to explore?"));
         welcome.append(element("p",
-            "Your private assistant for conversation, knowledge and research.",
+            "Ask a question, work with your documents, or explore the web in one intelligence workspace.",
             "muted"));
 
         const suggestions = element("div", undefined, "suggestions");
-        for (const [label, question, mode] of [
-            ["Explore artificial intelligence", "Explain agentic AI in simple terms.", "general"],
-            ["Research the web", "What are the latest developments in artificial intelligence?", "web"],
-            ["Understand my documents", "Summarise the key findings in my documents.", "documents"],
-            ["Help me code", "Explain how to design a Python REST API.", "general"]
+        for (const [label, detail, question, mode] of [
+            ["Explore a topic", "Get an explanation or develop an idea.", "Explain agentic AI in simple terms.", "general"],
+            ["Research the web", "Find recent information with sources.", "What are the latest developments in artificial intelligence?", "web"],
+            ["Understand my documents", "Work with your indexed knowledge.", "Summarise the key findings in my documents.", "documents"],
+            ["Help me code", "Discuss a design or technical problem.", "Explain how to design a Python REST API.", "general"]
         ]) {
-            const button = element("button", label);
+            const button = element("button");
+            button.type = "button";
+            button.append(element("strong", label), element("small", detail));
+            button.disabled = busy;
             button.onclick = () => {
+                if (workspace.closed || busy) return;
                 $("question").value = question;
                 $("mode").value = mode;
                 updateNotice();
@@ -634,6 +887,9 @@ function updateNotice() {
         agent_mcp: "Uses native tools and the bundled read-only MCP unit converter. Up to three tool attempts and four paid cloud calls. Only validated conversion arguments go to the local MCP process; no files or web search. Prior agent context is sent only when agent memory is enabled.",
         general: "General cloud chat may send recent general and web conversation context to the AI provider, without web tools. AI answers may contain errors."
     };
+    const scopedMode = ["documents", "combined", "smart"].includes(mode);
+    $("document-scope").hidden = !scopedMode;
+    $("scope-warning").hidden = !scopedMode || !scopeNeedsReview;
     $("save-research-label").hidden = mode !== "research";
     if (mode !== "research") $("save-research").checked = false;
     const agentMode = ["smart", "agent", "agent_native", "agent_mcp"].includes(mode);
@@ -643,6 +899,9 @@ function updateNotice() {
     $("notice").textContent = workspace.isolated && mode === "vision"
         ? "Image pixels and your question go to the cloud model, without web tools. Image turns are not persisted in your account. Avoid sensitive images."
         : notices[mode] || notices.general;
+    if (scopedMode && scopeNeedsReview) {
+        $("notice").textContent += " Your previous document selection is unavailable. Choose a document scope before sending.";
+    }
     if (agentMode && agentMemoryAvailable) {
         if ($("agent-memory").checked) {
             $("notice").textContent += " Agent memory sends up to four previous opted-in same-mode agent turns and completed tool results from this conversation to the cloud model, increasing input token use. Avoid sensitive information.";
@@ -655,10 +914,15 @@ function updateNotice() {
 $("chat-form").onsubmit = async event => {
     event.preventDefault();
     const question = $("question").value.trim();
-    if (!question || busy) return;
+    if (!question || busy || workspace.closed || !current()) return;
 
     const chat = current();
     const mode = $("mode").value;
+    if (["documents", "combined", "smart"].includes(mode) && scopeNeedsReview) {
+        $("notice").textContent = "Choose a document scope before sending.";
+        $("documents").focus();
+        return;
+    }
     const image = mode === "vision" ? pendingImage : null;
     if (mode === "vision" && !image) {
         $("notice").textContent = "Attach an image before sending.";
@@ -791,7 +1055,7 @@ $("chat-form").onsubmit = async event => {
         $("new-chat").disabled = false;
         render();
         save();
-        $("question").focus();
+        if (!workspace.closed && activeView === "chat" && !$("workspace-main").inert) $("question").focus();
         void loadUsage();
     }
 };
@@ -804,31 +1068,51 @@ $("question").onkeydown = event => {
 };
 
 $("files").onchange = async event => {
-    let uploaded = 0;
-    for (const file of event.target.files) {
-        try {
-            await upload(file);
-            uploaded++;
-        } catch (error) {
-            $("notice").textContent = file.name + ": " + error.message;
-        }
+    if (workspace.closed || busy || libraryUploading) {
+        event.target.value = "";
+        return;
     }
-    await loadLibrary();
-    if (uploaded) $("notice").textContent = `${uploaded} file(s) indexed.`;
-    event.target.value = "";
-    void loadUsage();
+    libraryUploading = true;
+    $("upload-documents").disabled = true;
+    let uploaded = 0;
+    let failed = 0;
+    const selected = Array.from(event.target.files);
+    $("upload-status").textContent = selected.length ? "Indexing selected files…" : "";
+    try {
+        for (const file of selected) {
+            if (workspace.closed) break;
+            try {
+                await upload(file);
+                if (workspace.closed) break;
+                uploaded++;
+            } catch {
+                failed++;
+            }
+        }
+        if (!workspace.closed) {
+            await loadLibrary();
+            if (!workspace.closed && selected.length) {
+                $("upload-status").textContent = uploaded + " indexed · " + failed +
+                    " failed." + (failed ? " Check file type, size and workspace limits before retrying." : "");
+            }
+            void loadUsage();
+        }
+    } finally {
+        event.target.value = "";
+        libraryUploading = false;
+        $("upload-documents").disabled = busy || workspace.closed;
+    }
 };
 
 $("mode").onchange = updateNotice;
 $("agent-memory").onchange = updateNotice;
 $("clear-research").onclick = async () => {
-    if (busy || !confirm("Delete all saved research in this workspace? Chat history is not affected.")) return;
+    if (workspace.closed || busy || !confirm("Delete all saved research in this workspace? Chat history is not affected.")) return;
     if (!workspace.isolated && !localStorage.getItem(researchKey)) {
-        $("notice").textContent = "There is no saved research key on this device.";
+        $("settings-status").textContent = "There is no saved research key on this device.";
         return;
     }
-    busy = true;
-    $("send").disabled = true;
+    lockConversationActions(true);
     $("clear-research").disabled = true;
     try {
         const response = await workspace.request("/api/v1/research-library", {
@@ -836,19 +1120,20 @@ $("clear-research").onclick = async () => {
             headers: researchHeaders(),
             cache: "no-store"
         });
-        if (!response.ok) throw new Error("Unable to clear saved research.");
+        if (workspace.closed || !response.ok) throw new Error("Unable to clear saved research.");
         if (!workspace.isolated) localStorage.removeItem(researchKey);
-        $("notice").textContent = "Saved research cleared.";
-    } catch (error) {
-        $("notice").textContent = error.message;
+        $("settings-status").textContent = "Saved research cleared.";
+    } catch {
+        if (!workspace.closed) $("settings-status").textContent = "Unable to clear saved research.";
     } finally {
-        busy = false;
-        $("send").disabled = false;
-        $("clear-research").disabled = false;
+        if (!workspace.closed) {
+            lockConversationActions(false);
+            $("clear-research").disabled = false;
+            render();
+        }
     }
 };
 $("new-chat").onclick = newChat;
-$("toggle-sidebar").onclick = () => document.body.classList.toggle("hide-sidebar");
 $("remember").onchange = async () => {
     if (workspace.isolated || workspace.closed) return;
     if (busy) {
@@ -861,7 +1146,7 @@ $("remember").onchange = async () => {
     }
     if ($("server-memory").checked) {
         $("remember").checked = true;
-        $("notice").textContent = "Disable server memory before disabling saved chats.";
+        $("settings-status").textContent = "Disable server memory before disabling saved chats.";
         return;
     }
     localStorage.removeItem(key);
@@ -879,10 +1164,10 @@ $("server-memory").onchange = async () => {
             memoryHeaders(true);
             save();
             updateNotice();
-            $("notice").textContent = "New successful turns will be saved locally on the server. Earlier chats are not uploaded.";
+            $("settings-status").textContent = "New successful turns will be saved locally on the server. Earlier chats are not uploaded.";
         } catch (error) {
             $("server-memory").checked = false;
-            $("notice").textContent = error.message;
+            $("settings-status").textContent = error.message;
         }
         return;
     }
@@ -890,29 +1175,39 @@ $("server-memory").onchange = async () => {
         $("server-memory").checked = true;
         return;
     }
-    busy = true;
-    $("send").disabled = true;
+    lockConversationActions(true);
     $("server-memory").disabled = true;
     try {
         await deleteSavedMemory();
         save();
     } catch (error) {
         $("server-memory").checked = true;
-        $("notice").textContent = error.message;
+        $("settings-status").textContent = error.message;
     } finally {
-        busy = false;
-        $("server-memory").disabled = false;
-        $("send").disabled = false;
-        render();
-        updateNotice();
+        if (!workspace.closed) {
+            lockConversationActions(false);
+            $("server-memory").disabled = false;
+            render();
+            updateNotice();
+        }
     }
 };
 
+function lockConversationActions(value) {
+    busy = value;
+    $("send").disabled = value;
+    $("new-chat").disabled = value;
+    $("upload-documents").disabled = value || libraryUploading;
+    history();
+    renderLibrary();
+}
+
 $("rename-chat").onclick = async () => {
-    if (busy || !current()) return;
+    if (workspace.closed || busy || !current()) return;
     const chat = current();
     const title = prompt("Conversation name:", chat.title)?.trim().slice(0, 100);
     if (!title) return;
+    lockConversationActions(true);
     try {
         if (chat.server_id) {
             await api("/api/v1/conversations/" + chat.server_id, {
@@ -920,47 +1215,72 @@ $("rename-chat").onclick = async () => {
                 body: JSON.stringify({title})
             });
         }
+        if (workspace.closed) return;
         chat.title = title;
-        render();
         save();
-    } catch (error) {
-        $("notice").textContent = error.message;
+        $("conversation-status").textContent = "Conversation renamed.";
+    } catch {
+        if (!workspace.closed) $("conversation-status").textContent = "Unable to rename the conversation.";
+    } finally {
+        if (!workspace.closed) {
+            lockConversationActions(false);
+            render();
+        }
     }
 };
 
 $("delete-chat").onclick = async () => {
-    if (busy || !current() || !confirm("Delete this conversation and its saved memory?")) return;
+    if (workspace.closed || busy || !current() || !confirm("Delete this conversation and its saved memory?")) return;
     const chat = current();
+    lockConversationActions(true);
     try {
         if (chat.server_id) {
             await api("/api/v1/conversations/" + chat.server_id, {
                 method: "DELETE", headers: memoryHeaders()
             });
         }
+        if (workspace.closed) return;
         clearImage();
         updateNotice();
         chats = chats.filter(candidate => candidate.id !== chat.id);
         active = chats[0]?.id || null;
-        if (active) render();
-        else newChat();
+        $("history-filter").value = "";
+        $("conversation-status").textContent = "Conversation deleted.";
         save();
-    } catch (error) {
-        $("notice").textContent = error.message;
+    } catch {
+        if (!workspace.closed) $("conversation-status").textContent = "Unable to delete the conversation.";
+    } finally {
+        if (!workspace.closed) {
+            lockConversationActions(false);
+            if (!active) {
+                newChat();
+                $("conversation-status").textContent = "Conversation deleted.";
+            } else render();
+        }
     }
 };
 
 $("clear").onclick = async () => {
-    if (busy || !confirm("Clear conversation history and stored memory? Documents will not be deleted.")) return;
+    if (workspace.closed || busy || !confirm("Clear conversation history and stored memory? Documents will not be deleted.")) return;
+    lockConversationActions(true);
     try {
         await deleteSavedMemory();
+        if (workspace.closed) return;
         if (!workspace.isolated) {
             $("server-memory").checked = false;
             localStorage.removeItem(key);
         }
         chats = [];
-        newChat();
-    } catch (error) {
-        $("notice").textContent = error.message;
+        active = null;
+        $("settings-status").textContent = "Conversation history cleared.";
+    } catch {
+        if (!workspace.closed) $("settings-status").textContent = "Unable to clear conversation history.";
+    } finally {
+        if (!workspace.closed) {
+            lockConversationActions(false);
+            if (!active) newChat();
+            else render();
+        }
     }
 };
 
@@ -1011,11 +1331,16 @@ async function initializeWorkspace() {
         }
 
         api("/health").then(() => {
+            if (workspace.closed) return;
             $("health").textContent = workspace.isolated ? "Private workspace online" : "Local API online";
+            $("health").dataset.state = "online";
         }).catch(() => {
+            if (workspace.closed) return;
             $("health").textContent = "API unavailable";
+            $("health").dataset.state = "unavailable";
         });
         api("/api/v1/chat/capabilities").then(capabilities => {
+            if (workspace.closed) return;
             cloudStreaming = capabilities.cloud_streaming === true;
             agentMemoryAvailable = capabilities.agent_memory === true;
             $("mode").querySelector('option[value="agent"]').disabled = capabilities.agent !== true;
@@ -1035,7 +1360,7 @@ async function initializeWorkspace() {
         if (workspace.isolated) await workspace.verify();
         if (workspace.closed) return;
         updateNotice();
-        if (window.innerWidth < 760) document.body.classList.add("hide-sidebar");
+        setSidebarOpen(!compactLayout.matches);
         document.body.classList.remove("initializing");
     } catch {
         workspace.invalidate();

@@ -61,3 +61,10 @@ Invitations require the opt-in email lifecycle and active private
 administration. See [registration controls](docs/architecture/registration-controls.md)
 for mode boundaries, one-time invitation proofs and operator API contracts.
 No public registration or live delivery provider is enabled.
+
+## Workspace experience
+
+The private Nexumetria workspace offers distinct Assistant, Knowledge library
+and Account usage views, searchable conversations and document-scoped chat
+navigation. See the [workspace experience](docs/architecture/workspace-experience.md)
+for the interaction and privacy boundaries.
