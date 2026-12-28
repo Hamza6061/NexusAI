@@ -4,57 +4,86 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
+    <meta name="robots" content="noindex, nofollow">
     <title>Nexumetria — Private account</title>
     <link rel="stylesheet" href="/accounts.css">
     <script src="/accounts.js" defer></script>
 </head>
 <body>
+<a class="skip-link" href="#main">Skip to account</a>
 <header class="topbar">
-    <a href="/welcome" class="brand"><span class="brand-mark" aria-hidden="true">N</span><span>Nexumetria</span></a>
-    <a class="back" href="/">Back to workspace</a>
+    <div class="shell header-inner">
+        <a href="/welcome" class="brand"><span class="brand-mark" aria-hidden="true">N</span><span>Nexumetria</span></a>
+        <a class="back" href="/welcome">Back to homepage</a>
+    </div>
 </header>
-<main>
+<main id="main" class="shell account-layout">
+    <section class="introduction" aria-labelledby="intro-title">
+        <p class="eyebrow"><span aria-hidden="true"></span> Intelligence Studio</p>
+        <h2 id="intro-title">Your knowledge.<br><em>Your workspace.</em></h2>
+        <p class="intro-copy">Bring conversations, research and documents together in one workspace.</p>
+        <ul class="benefits">
+            <li><span class="benefit-mark" aria-hidden="true">✓</span><div><strong>A workspace of your own</strong><p>Account workspaces keep documents and conversations separate when enabled.</p></div></li>
+            <li><span class="benefit-mark" aria-hidden="true">✓</span><div><strong>AI for your everyday work</strong><p>Ask questions, explore evidence and use intelligent tools.</p></div></li>
+        </ul>
+    </section>
     <section class="account-card" aria-labelledby="page-title">
         <div class="card-top">
-            <span class="brand-mark large" aria-hidden="true">N</span>
-            <h1 id="page-title">Your private account</h1>
-            <p class="muted">Manage a test account within the owner-only deployment.</p>
+            <h1 id="page-title" tabindex="-1">Your private account</h1>
+            <p class="muted" id="page-description">Sign in or create a private pilot account.</p>
         </div>
+        <noscript><p class="notice">JavaScript is required to sign in or create an account.</p></noscript>
         <section id="signed-out" hidden>
-            <div class="mode-switch" aria-label="Account action">
+            <div class="mode-switch" role="group" aria-label="Account action">
                 <button id="choose-login" type="button" aria-pressed="true">Sign in</button>
                 <button id="choose-register" type="button" aria-pressed="false">Create account</button>
             </div>
             <form id="account-form" method="post" action="/accounts" autocomplete="on">
-                <label for="email">Email address</label>
-                <input id="email" type="email" name="email" autocomplete="username" maxlength="254" placeholder="name@example.com" required>
-                <label for="password">Password</label>
-                <input id="password" name="password" type="password" autocomplete="current-password" minlength="15" maxlength="128" required>
+                <div class="field">
+                    <label for="email">Email address</label>
+                    <input id="email" type="email" name="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" placeholder="name@example.com" required>
+                </div>
+                <div class="field">
+                    <label for="password">Password</label>
+                    <input id="password" name="password" type="password" autocomplete="current-password" minlength="15" maxlength="128" aria-describedby="password-guidance" required>
+                </div>
                 <div class="field" id="confirmation-field" hidden>
                     <label for="confirm-password">Confirm password</label>
-                    <input id="confirm-password" type="password" minlength="15" maxlength="128" autocomplete="new-password">
+                    <input id="confirm-password" type="password" minlength="15" maxlength="128" autocomplete="new-password" aria-describedby="password-guidance">
                 </div>
-                <p class="assistive-copy">Use at least 15 characters and a password you do not use elsewhere.</p>
+                <div class="password-options">
+                    <button id="toggle-password" class="text-button" type="button" aria-controls="password confirm-password">Show password</button>
+                    <p class="assistive-copy" id="password-guidance">Use at least 15 characters and a unique password.</p>
+                </div>
                 <button class="primary" id="submit" type="submit">Sign in</button>
             </form>
         </section>
         <section id="signed-in" hidden>
             <div class="profile">
                 <div class="profile-icon" aria-hidden="true">✓</div>
-                <div>
-                    <h2>Signed in</h2>
+                <div class="profile-details">
+                    <h2>Account connected</h2>
                     <p id="account-email"></p>
                 </div>
             </div>
-            <p class="muted">Your session expires after eight hours. Signing in again revokes your previous session.</p>
-            <button class="primary" id="sign-out" type="button">Sign out of account</button>
+            <p class="muted session-note">Your session expires after eight hours. Signing in again revokes your previous session.</p>
+            <div class="account-actions">
+                <a class="primary" href="/" id="open-workspace">Open workspace <span aria-hidden="true">↗</span></a>
+                <button class="secondary" id="sign-out" type="button">Sign out of account</button>
+            </div>
         </section>
         <p id="status" role="status" aria-live="polite">Checking account session…</p>
-        <aside>
+        <aside class="pilot-note">
             <strong>Private pilot</strong>
-            <p>The owner credential is still required. When account workspaces are enabled, sign in to access your isolated knowledge library and chats. Public registration is disabled.</p>
+            <p>Owner access is required before you can use this account. Public registration is disabled.</p>
         </aside>
     </section>
 </main>
+<footer class="site-footer">
+    <div class="shell footer-inner">
+        <span>Nexumetria Intelligence Studio</span>
+        <a href="/welcome#privacy">Privacy and data use</a>
+    </div>
+</footer>
 </body>
 </html>
