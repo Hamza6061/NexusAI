@@ -12,6 +12,10 @@ RUN pip install --only-binary=:all: --index-url https://download.pytorch.org/whl
 COPY pyproject.toml README.md LICENSE ./
 COPY src/ ./src/
 RUN pip install --only-binary=:all: '.[rag]' && pip check
+# Ensure no installed runtime dependency requires pip before removing it.
+RUN python -c 'from importlib.metadata import distributions; from packaging.requirements import Requirement; required = [d.metadata["Name"] for d in distributions() for raw in (d.requires or []) if (r := Requirement(raw)).name.lower() == "pip" and (r.marker is None or r.marker.evaluate())]; assert not required, required' \
+    && python -m pip uninstall --yes pip \
+    && python -c 'from importlib.util import find_spec; assert find_spec("pip") is None'
 
 FROM python:3.12-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS runtime
 RUN apt-get update \
@@ -43,7 +47,8 @@ RUN /usr/local/bin/python -m pip --disable-pip-version-check \
     && rm -f /usr/local/lib/python3.12/ensurepip/_bundled/pip-25.0.1-py3-none-any.whl
 USER 10001:10001
 RUN python deploy/container.py verify-model \
-    && python -m pip check
+    && python -c 'from importlib.util import find_spec; assert find_spec("pip") is None' \
+    && /usr/local/bin/python -c 'from importlib.util import find_spec; assert find_spec("pip") is None'
 EXPOSE 8000
 ENTRYPOINT ["python", "/app/deploy/container.py", "run"]
 CMD ["python", "-m", "uvicorn", "nexusai.api.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--proxy-headers", "--forwarded-allow-ips=127.0.0.1,172.29.44.2", "--no-access-log"]
