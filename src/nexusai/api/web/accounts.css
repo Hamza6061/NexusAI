@@ -59,6 +59,9 @@ input:focus-visible { outline-offset: 2px; }
 .text-button { justify-self: start; background: transparent; color: var(--accent); border: 0; padding: 5px 0; min-height: 36px; text-align: left; font-size: 13px; font-weight: 650; }
 .text-button:hover:not(:disabled) { text-decoration: underline; }
 .assistive-copy { font-size: 12px; }
+.recovery-link { margin-top: 14px; }
+.recovery-actions { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; }
+#email-code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
 .primary, .secondary { width: 100%; display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 48px; padding: 11px 14px; border-radius: 9px; font-size: 14px; font-weight: 720; text-align: center; }
 .primary { border: 1px solid var(--accent); color: #102a20; background: var(--accent); }
 .primary:hover:not(:disabled):not([aria-disabled="true"]) { background: #c2f6de; text-decoration: none; }

@@ -43,6 +43,7 @@ ACCOUNT_ROUTES = {
     ("GET", "/accounts.css"),
     ("GET", "/accounts.js"),
     ("GET", "/api/v1/accounts/me"),
+    ("GET", "/api/v1/accounts/capabilities"),
     ("POST", "/api/v1/accounts/login"),
     ("POST", "/api/v1/accounts/register"),
     ("POST", "/api/v1/accounts/logout"),

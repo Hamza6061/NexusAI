@@ -34,7 +34,7 @@
         </div>
         <noscript><p class="notice">JavaScript is required to sign in or create an account.</p></noscript>
         <section id="signed-out" hidden>
-            <div class="mode-switch" role="group" aria-label="Account action">
+            <div id="mode-switch" class="mode-switch" role="group" aria-label="Account action">
                 <button id="choose-login" type="button" aria-pressed="true">Sign in</button>
                 <button id="choose-register" type="button" aria-pressed="false">Create account</button>
             </div>
@@ -57,6 +57,43 @@
                 </div>
                 <button class="primary" id="submit" type="submit">Sign in</button>
             </form>
+            <button id="forgot-password" class="text-button recovery-link" type="button" hidden>Forgot password?</button>
+            <section id="email-flow" hidden>
+                <form id="email-request-form" method="post" action="/accounts" autocomplete="on" hidden>
+                    <div class="field">
+                        <label for="proof-email">Email address</label>
+                        <input id="proof-email" type="email" name="email" autocomplete="email" autocapitalize="none" spellcheck="false" maxlength="254" placeholder="name@example.com" required>
+                    </div>
+                    <p id="request-guidance" class="assistive-copy"></p>
+                    <button id="request-code" class="primary" type="submit">Request code</button>
+                </form>
+                <form id="email-complete-form" method="post" action="/accounts" autocomplete="off" hidden>
+                    <div class="field">
+                        <label for="email-code">Email code</label>
+                        <input id="email-code" type="password" name="code" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="43" maxlength="43" pattern="[A-Za-z0-9_\-]{43}" aria-describedby="code-guidance" required>
+                        <p id="code-guidance" class="assistive-copy">Paste the full 43-character code from your email. It determines which mailbox is used and expires after 15 minutes.</p>
+                    </div>
+                    <div class="field">
+                        <label for="proof-password">New password</label>
+                        <input id="proof-password" name="password" type="password" autocomplete="new-password" minlength="15" maxlength="128" aria-describedby="proof-guidance" required>
+                    </div>
+                    <div class="field">
+                        <label for="proof-confirm">Confirm new password</label>
+                        <input id="proof-confirm" type="password" autocomplete="new-password" minlength="15" maxlength="128" aria-describedby="proof-guidance" required>
+                    </div>
+                    <div class="password-options">
+                        <button id="toggle-proof-password" class="text-button" type="button" aria-controls="proof-password proof-confirm">Show passwords</button>
+                        <p id="proof-guidance" class="assistive-copy">Use at least 15 characters and a unique password.</p>
+                    </div>
+                    <button id="complete-code" class="primary" type="submit">Continue</button>
+                    <div class="recovery-actions">
+                        <button id="resend-code" class="text-button" type="button">Request another code</button>
+                        <button id="change-proof-email" class="text-button" type="button">Change email</button>
+                    </div>
+                    <p class="assistive-copy">Wait at least 90 seconds before requesting another code. A new code may replace the previous one.</p>
+                </form>
+                <button id="cancel-email-flow" class="text-button recovery-link" type="button">Back to sign in</button>
+            </section>
         </section>
         <section id="signed-in" hidden>
             <div class="profile">

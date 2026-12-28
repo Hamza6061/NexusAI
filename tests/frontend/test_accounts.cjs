@@ -13,11 +13,14 @@ const source = fs.readFileSync(
     path.join(__dirname, "../../src/nexusai/api/web/accounts.js"), "utf8"
 );
 
-function harness(responses) {
+function harness(responses, capability = {status: 200, data: {email_lifecycle_enabled: false}}) {
+    responses = [capability, ...responses];
     const elements = new Map();
     const calls = [];
     const broadcasts = [];
     let focused = null;
+    const windowHandlers = {};
+    let reloads = 0;
     function element(id) {
         if (!elements.has(id)) {
             elements.set(id, {
@@ -35,6 +38,10 @@ function harness(responses) {
     }
     vm.runInNewContext(source, {
         document: {getElementById: element},
+        window: {
+            addEventListener(type, handler) { windowHandlers[type] = handler; },
+            location: {reload() { reloads++; }},
+        },
         BroadcastChannel: class {
             constructor(name) { this.name = name; }
             postMessage(message) { broadcasts.push({channel: this.name, message}); }
@@ -57,14 +64,16 @@ function harness(responses) {
         calls,
         broadcasts,
         get focused() { return focused; },
+        get reloads() { return reloads; },
+        pageEvent(type, persisted = false) { windowHandlers[type]({persisted}); },
         async click(id) {
             let prevented = false;
             await element(id).handlers.click({preventDefault() { prevented = true; }});
             return prevented;
         },
-        async submit() {
+        async submit(id = "account-form") {
             let prevented = false;
-            await element("account-form").handlers.submit({
+            await element(id).handlers.submit({
                 preventDefault() { prevented = true; },
             });
             assert.ok(prevented);
@@ -82,11 +91,11 @@ test("registration checks confirmation, sends credentials only to the same-origi
     app.element("password").value = "long synthetic password";
     app.element("confirm-password").value = "different long password";
     await app.submit();
-    assert.equal(app.calls.length, 1);
+    assert.equal(app.calls.length, 2);
     assert.match(app.element("status").textContent, /do not match/);
     app.element("confirm-password").value = app.element("password").value;
     await app.submit();
-    const request = app.calls[1];
+    const request = app.calls[2];
     assert.equal(request.url, "/api/v1/accounts/register");
     assert.equal(request.options.method, "POST");
     assert.equal(request.options.credentials, "same-origin");
@@ -171,7 +180,7 @@ test("mode changes set accessible headings, autocomplete and clear revealed cred
     assert.equal(app.element("confirm-password").required, false);
     assert.equal(app.element("password").autocomplete, "current-password");
     assert.equal(app.element("toggle-password").textContent, "Show password");
-    assert.equal(app.calls.length, 1);
+    assert.equal(app.calls.length, 2);
 });
 
 test("passwords are masked during submission, duplicate requests and visibility changes are blocked", async () => {
@@ -189,7 +198,7 @@ test("passwords are masked during submission, duplicate requests and visibility 
     await app.click("toggle-password");
     await app.click("choose-register");
     await app.submit();
-    assert.equal(app.calls.length, 2);
+    assert.equal(app.calls.length, 3);
     assert.equal(app.element("password").type, "password");
     finish({status: 401});
     await attempt;
@@ -207,7 +216,7 @@ test("confirmation mismatch remasks both passwords and focuses the confirmation 
     app.element("confirm-password").value = "synthetic password two";
     await app.click("toggle-password");
     await app.submit();
-    assert.equal(app.calls.length, 1);
+    assert.equal(app.calls.length, 2);
     assert.equal(app.element("password").type, "password");
     assert.equal(app.element("confirm-password").type, "password");
     assert.equal(app.focused, "confirm-password");
@@ -222,7 +231,7 @@ test("unavailable or malformed account bootstrap leaves both account views hidde
         assert.equal(app.element("signed-in").hidden, true);
         assert.equal(app.element("status").dataset.error, "true");
         await app.submit();
-        assert.equal(app.calls.length, 1);
+        assert.equal(app.calls.length, 2);
         assert.deepEqual(app.broadcasts, []);
     }
 });
@@ -268,4 +277,239 @@ test("unexpected successful login response never opens the signed-in state", asy
         assert.equal(app.element("password").value, "");
         assert.deepEqual(app.broadcasts, []);
     }
+});
+
+
+const enabled = {status: 200, data: {email_lifecycle_enabled: true}};
+const code = "A".repeat(43);
+const password = "synthetic password only";
+
+function fillProof(app, value = code, secret = password, confirmation = secret) {
+    app.element("email-code").value = value;
+    app.element("proof-password").value = secret;
+    app.element("proof-confirm").value = confirmation;
+}
+
+function assertClearedProof(app) {
+    for (const id of ["email-code", "proof-password", "proof-confirm"]) {
+        assert.equal(app.element(id).value, "");
+    }
+    assert.equal(app.element("proof-password").type, "password");
+    assert.equal(app.element("proof-confirm").type, "password");
+}
+
+test("capability lookup is private, same-origin and fail-closed", async () => {
+    const disabled = harness([{status: 401}]);
+    await disabled.ready;
+    assert.equal(disabled.calls[0].url, "/api/v1/accounts/capabilities");
+    assert.equal(disabled.calls[0].options.method, undefined);
+    assert.equal(disabled.calls[0].options.cache, "no-store");
+    assert.equal(disabled.calls[0].options.mode, "same-origin");
+    assert.equal(disabled.calls[0].options.redirect, "error");
+    assert.equal(disabled.element("forgot-password").hidden, true);
+    await disabled.click("forgot-password");
+    await disabled.submit("email-request-form");
+    assert.equal(disabled.calls.length, 2);
+    for (const capability of [
+        {status: 401}, {status: 404}, {status: 503},
+        {status: 200, data: null}, {status: 200, data: {}},
+        {status: 200, data: {email_lifecycle_enabled: "false"}},
+        new Error("unavailable"),
+    ]) {
+        const app = harness([], capability);
+        await app.ready;
+        assert.equal(app.element("signed-out").hidden, true);
+        assert.equal(app.element("signed-in").hidden, true);
+        assert.equal(app.element("status").dataset.error, "true");
+        await app.click("choose-register");
+        await app.submit();
+        await app.submit("email-request-form");
+        assert.equal(app.calls.length, 1);
+    }
+});
+
+test("enabled registration requests only email and redeems proof without logging in", async () => {
+    const app = harness([
+        {status: 401}, {status: 202},
+        {status: 201, data: {id: "a", email: "verified@example.com"}},
+    ], enabled);
+    await app.ready;
+    assert.equal(app.element("forgot-password").hidden, false);
+    app.element("password").value = "unsubmitted password";
+    await app.click("choose-register");
+    assert.equal(app.element("password").value, "");
+    assert.equal(app.element("account-form").hidden, true);
+    assert.equal(app.element("email-request-form").hidden, false);
+    await app.submit();
+    assert.equal(app.calls.length, 2);
+    app.element("proof-email").value = "pilot@example.com";
+    await app.submit("email-request-form");
+    assert.equal(app.calls[2].url, "/api/v1/accounts/email/register/request");
+    assert.deepEqual(JSON.parse(app.calls[2].options.body), {email: "pilot@example.com"});
+    assert.equal(app.element("email-complete-form").hidden, false);
+    assert.match(app.element("status").textContent, /If the address is eligible/);
+    assert.equal(app.focused, "email-code");
+    fillProof(app);
+    await app.submit("email-complete-form");
+    assert.equal(app.calls[3].url, "/api/v1/accounts/email/register/complete");
+    assert.deepEqual(JSON.parse(app.calls[3].options.body), {code, password});
+    assert.equal(app.calls[3].options.redirect, "error");
+    assert.equal(app.calls[3].options.method, "POST");
+    assert.equal(app.element("email").value, "verified@example.com");
+    assert.equal(app.element("email-flow").hidden, true);
+    assert.equal(app.element("signed-in").hidden, true);
+    assert.equal(app.element("account-form").hidden, false);
+    assert.match(app.element("status").textContent, /Account created/);
+    assert.deepEqual(app.broadcasts, []);
+    assertClearedProof(app);
+});
+
+test("password recovery uses generic request messaging and resets without creating a session", async () => {
+    const app = harness([{status: 401}, {status: 202}, {status: 204}], enabled);
+    await app.ready;
+    await app.click("forgot-password");
+    assert.equal(app.element("page-title").textContent, "Recover access");
+    app.element("proof-email").value = "pilot@example.com";
+    await app.submit("email-request-form");
+    assert.equal(app.calls[2].url, "/api/v1/accounts/email/reset/request");
+    assert.deepEqual(JSON.parse(app.calls[2].options.body), {email: "pilot@example.com"});
+    assert.match(app.element("status").textContent, /If the address is eligible/);
+    fillProof(app);
+    await app.submit("email-complete-form");
+    assert.equal(app.calls[3].url, "/api/v1/accounts/email/reset/complete");
+    assert.deepEqual(JSON.parse(app.calls[3].options.body), {code, password});
+    assert.equal(app.element("email").value, "");
+    assert.equal(app.element("signed-in").hidden, true);
+    assert.equal(app.element("page-title").textContent, "Welcome back");
+    assert.match(app.element("status").textContent, /Password reset/);
+    assert.equal(app.broadcasts.length, 1);
+    assertClearedProof(app);
+});
+
+test("email verification failures never fall back to unverified registration", async () => {
+    for (const result of [{status: 400}, {status: 404}, {status: 429}, {status: 422}, {status: 200}, {status: 201, data: null}, new Error("connection")]) {
+        const app = harness([{status: 401}, {status: 202}, result], enabled);
+        await app.ready;
+        await app.click("choose-register");
+        app.element("proof-email").value = "pilot@example.com";
+        await app.submit("email-request-form");
+        fillProof(app);
+        await app.submit("email-complete-form");
+        assert.equal(app.element("signed-in").hidden, true);
+        assert.equal(app.element("email-complete-form").hidden, false);
+        assert.equal(app.element("status").dataset.error, "true");
+        assert.equal(app.calls.length, 4);
+        assertClearedProof(app);
+        assert.deepEqual(app.broadcasts, []);
+        assert.ok(app.calls.every(call => call.url !== "/api/v1/accounts/register"));
+    }
+});
+
+test("code request errors never advance the form", async () => {
+    for (const result of [{status: 200}, {status: 404}, {status: 429}, {status: 422}, new Error("connection")]) {
+        const app = harness([{status: 401}, result], enabled);
+        await app.ready;
+        await app.click("forgot-password");
+        app.element("proof-email").value = "pilot@example.com";
+        await app.submit("email-request-form");
+        assert.equal(app.element("email-request-form").hidden, false);
+        assert.equal(app.element("email-complete-form").hidden, true);
+        assert.equal(app.element("status").dataset.error, "true");
+        await app.submit("email-complete-form");
+        assert.equal(app.calls.length, 3);
+    }
+});
+
+test("invalid code and mismatched passwords are not sent; cancellation wipes secrets", async () => {
+    const app = harness([{status: 401}, {status: 202}], enabled);
+    await app.ready;
+    await app.click("forgot-password");
+    app.element("proof-email").value = "pilot@example.com";
+    await app.submit("email-request-form");
+    fillProof(app, "short");
+    await app.click("toggle-proof-password");
+    await app.submit("email-complete-form");
+    assert.equal(app.calls.length, 3);
+    assert.equal(app.element("proof-password").type, "password");
+    assert.equal(app.focused, "email-code");
+    fillProof(app, code, password, "different password");
+    await app.submit("email-complete-form");
+    assert.equal(app.calls.length, 3);
+    assert.equal(app.focused, "proof-confirm");
+    await app.click("cancel-email-flow");
+    assertClearedProof(app);
+    assert.equal(app.element("proof-email").value, "");
+    assert.equal(app.element("email-flow").hidden, true);
+    await app.submit("email-complete-form");
+    assert.equal(app.calls.length, 3);
+});
+
+test("resend uses the previously requested mailbox and clears prior proof", async () => {
+    const app = harness([{status: 401}, {status: 202}, {status: 202}], enabled);
+    await app.ready;
+    await app.click("choose-register");
+    app.element("proof-email").value = "original@example.com";
+    await app.submit("email-request-form");
+    fillProof(app);
+    app.element("proof-email").value = "changed@example.com";
+    await app.click("resend-code");
+    assert.deepEqual(JSON.parse(app.calls[3].options.body), {email: "original@example.com"});
+    assertClearedProof(app);
+    fillProof(app);
+    await app.click("change-proof-email");
+    assertClearedProof(app);
+    assert.equal(app.element("email-request-form").hidden, false);
+    await app.click("resend-code");
+    assert.equal(app.calls.length, 4);
+});
+
+test("duplicate requests, mode changes and password reveals are blocked during redemption", async () => {
+    let finish;
+    const pending = new Promise(resolve => { finish = resolve; });
+    const app = harness([{status: 401}, {status: 202}, pending], enabled);
+    await app.ready;
+    await app.click("forgot-password");
+    app.element("proof-email").value = "pilot@example.com";
+    await app.submit("email-request-form");
+    fillProof(app);
+    await app.click("toggle-proof-password");
+    const attempt = app.submit("email-complete-form");
+    await app.click("toggle-proof-password");
+    await app.click("cancel-email-flow");
+    await app.click("resend-code");
+    await app.submit("email-complete-form");
+    assert.equal(app.calls.length, 4);
+    assert.equal(app.element("proof-password").type, "password");
+    assert.equal(app.element("email-complete-form").attributes["aria-busy"], "true");
+    finish({status: 400});
+    await attempt;
+    assertClearedProof(app);
+    assert.equal(app.element("email-complete-form").attributes["aria-busy"], "false");
+});
+
+test("email proof markup keeps credentials masked and forms initially hidden", () => {
+    assert.match(html, /id="email-flow" hidden/);
+    for (const form of ["email-request-form", "email-complete-form"]) {
+        assert.match(html, new RegExp(`<form id="${form}" method="post" action="/accounts"[^>]* hidden>`));
+    }
+    assert.match(html, /id="email-code" type="password"[^>]*maxlength="43"/);
+    assert.match(html, /id="proof-password" name="password" type="password" autocomplete="new-password"/);
+    assert.match(html, /id="forgot-password"[^>]*hidden/);
+});
+
+
+test("restoring account history clears secrets and revalidates the page", async () => {
+    const app = harness([{status: 401}, {status: 202}], enabled);
+    await app.ready;
+    await app.click("forgot-password");
+    app.element("proof-email").value = "pilot@example.com";
+    await app.submit("email-request-form");
+    fillProof(app);
+    await app.click("toggle-proof-password");
+    app.pageEvent("pagehide");
+    assertClearedProof(app);
+    app.pageEvent("pageshow", false);
+    assert.equal(app.reloads, 0);
+    app.pageEvent("pageshow", true);
+    assert.equal(app.reloads, 1);
 });

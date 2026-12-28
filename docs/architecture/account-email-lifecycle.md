@@ -1,9 +1,9 @@
-# Account email lifecycle (private backend foundation)
+# Account email lifecycle (private backend and browser experience)
 
-This is milestone 59A. The default pilot registration and sign-in experience
+Milestones 59A and 59B implement the backend and browser experience. The default pilot registration and sign-in experience
 continues unchanged. No real email is sent: there is no SMTP client, hosted
 provider adapter, domain requirement or email service credential in this change.
-The account UI still uses the existing private-pilot routes. Do **not** enable
+The account UI selects the active private-pilot flow from the server. Do **not** enable
 the account email setting in the running deployment yet.
 
 ## Boundaries and activation
@@ -18,6 +18,36 @@ existing origin, body size and request-budget checks when enabled.
 
 Only test fixtures inject a capture sender. This is not a real mailbox proof
 test and must not be used as a transport in an exposed deployment.
+
+## Browser experience
+
+`GET /api/v1/accounts/capabilities` is owner-protected, requires no account
+session, returns only `{"email_lifecycle_enabled": boolean}` and is not
+cached. The account page requires a valid capability response and an
+authenticated account or confirmed signed-out session before displaying forms.
+When email is disabled, existing private account creation and sign-in continue
+unchanged. An unavailable or malformed capability response never selects the
+legacy route as a fallback.
+
+When enabled, the Create account action requests a verification code first.
+The Forgot password action requests a recovery code for eligible, verified
+ordinary accounts. Both use the same neutral message after a 202 response;
+receipt is not confirmed. Users paste the full code and choose a password
+with confirmation. The code, rather than the address entered on the request
+screen, determines the mailbox used at completion. Registration uses the
+server-returned identity for the next sign-in; recovery requires sign-in
+with the address that received the code. Neither completion signs the user in.
+A successful reset broadcasts the existing workspace-session change signal.
+
+Codes and passwords travel only in same-origin JSON POSTs; redirects are
+rejected. The forms do not put them in URLs or browser storage. Secrets are
+masked before a request and cleared after network completion, cancellation,
+resend, email changes or departure from the page. A page restored from the
+back-forward cache is reloaded to recheck its session. Duplicate submissions and navigation between form
+states are blocked while a request is pending. Resend targets the address from
+the previous successful request and the server still enforces the cooldown.
+There is no client-side claim of email delivery, eligibility or account
+verification before the required response.
 
 ## Enabled API contract
 
@@ -90,10 +120,11 @@ python -m pytest tests/unit/test_account_email.py tests/integration/test_account
 
 The tests use temporary databases, synthetic addresses and a capture sender;
 they make zero paid model or external email calls. Verify the entire test
-suite and perform a backup before a later deployment. The next stage is
-browser verification/reset forms, existing-account enrollment policy and a
-reviewed production delivery adapter. This foundation is not a public
-registration feature or release authorization.
+suite and perform a backup before a later deployment. The remaining email
+work is an existing-account enrollment policy and a reviewed production
+delivery adapter, with mailbox acceptance testing. Run
+`node --test tests/frontend/*.cjs` for browser behavior tests. This foundation
+is not a public registration feature or release authorization.
 
 Design reference: [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
 and [Email Validation and Verification](https://cheatsheetseries.owasp.org/cheatsheets/Email_Validation_and_Verification_Cheat_Sheet.html).

@@ -89,6 +89,25 @@ class AccountEmailAPITests(unittest.TestCase):
             )
             self.assertEqual(response.status_code, 201)
 
+    def test_capabilities_are_owner_protected_and_do_not_create_accounts(self):
+        for enabled in (False, True):
+            with self.client(enabled=enabled) as client:
+                self.assertEqual(client.get(PREFIX + "/capabilities").status_code, 401)
+                client.auth = AUTH
+                response = client.get(PREFIX + "/capabilities")
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json(), {"email_lifecycle_enabled": enabled})
+                self.assertEqual(response.headers["cache-control"], "no-store")
+                self.assertEqual(
+                    client.get(
+                        PREFIX + "/capabilities",
+                        headers={"Origin": "https://untrusted.invalid"},
+                    ).status_code,
+                    403,
+                )
+                self.assertFalse((self.path / "accounts").exists())
+                self.assertEqual(self.sender.codes, [])
+
     def test_owner_and_origin_protection(self):
         with self.client() as client:
             data = {"email": "pilot@example.com"}

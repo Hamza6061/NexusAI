@@ -90,6 +90,18 @@ def account_script() -> FileResponse:
     )
 
 
+@router.get("/api/v1/accounts/capabilities")
+def account_capabilities(request: Request) -> dict[str, bool]:
+    """Report the active private account flow without accessing account data."""
+    settings = cast(Settings, request.app.state.settings)
+    return {
+        "email_lifecycle_enabled": (
+            settings.account_email_enabled
+            and request.app.state.account_email_sender is not None
+        )
+    }
+
+
 @router.post("/api/v1/accounts/register", status_code=201)
 def register(
     payload: AccountCredentials, request: Request, store: Store
