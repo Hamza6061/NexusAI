@@ -163,3 +163,6 @@ body.initializing #workspace-startup {
 
 .brand > .logo { flex: none; }
 .brand > div:last-child { min-width: 0; overflow-wrap: anywhere; }
+
+.landing-link { color: var(--muted); text-decoration: none; }
+.landing-link:hover { color: var(--accent); text-decoration: underline; }

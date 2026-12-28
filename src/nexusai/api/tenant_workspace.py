@@ -48,6 +48,12 @@ ACCOUNT_ROUTES = {
     ("POST", "/api/v1/accounts/logout"),
     ("GET", "/health"),
 }
+# Only static, non-personalised preview assets bypass the account session.
+# The outer private owner gate still applies to both paths.
+LANDING_ROUTES = {
+    ("GET", "/welcome"),
+    ("GET", "/landing.css"),
+}
 BOOTSTRAP_ROUTES = {
     ("GET", "/"),
     ("GET", "/workspace.css"),
@@ -121,7 +127,7 @@ class TenantWorkspaceMiddleware:
             return
 
         route = (scope["method"], scope["path"])
-        if route in ACCOUNT_ROUTES:
+        if route in ACCOUNT_ROUTES or route in LANDING_ROUTES:
             await self.app(scope, receive, send)
             return
 

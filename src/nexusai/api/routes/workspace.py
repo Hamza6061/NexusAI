@@ -29,6 +29,25 @@ WORKSPACE_HEADERS = {
 }
 
 
+@router.get("/welcome")
+def landing_page() -> FileResponse:
+    """Serve a static, non-personalised private pilot preview."""
+    return FileResponse(
+        WEB_DIRECTORY / "landing.html",
+        media_type="text/html",
+        headers=WORKSPACE_HEADERS,
+    )
+
+
+@router.get("/landing.css")
+def landing_styles() -> FileResponse:
+    return FileResponse(
+        WEB_DIRECTORY / "landing.css",
+        media_type="text/css",
+        headers=WORKSPACE_HEADERS,
+    )
+
+
 @router.get("/")
 def workspace() -> FileResponse:
     return FileResponse(

@@ -9,7 +9,7 @@ const web = path.join(__dirname, "../../src/nexusai/api/web");
 const read = (name) => fs.readFileSync(path.join(web, name), "utf8");
 
 test("all browser pages use the Nexumetria product identity", () => {
-    for (const file of ["index.html", "accounts.html", "admin.html"]) {
+    for (const file of ["index.html", "accounts.html", "admin.html", "landing.html"]) {
         const html = read(file);
         assert.match(html, /<title>Nexumetria — /);
         assert.match(html, /class="brand"[\s\S]*?<[^>]+>Nexumetria<\//);
@@ -36,4 +36,14 @@ test("workspace labels change without breaking stored conversations or session h
     }
     assert.match(read("workspace-session.js"), /X-NexusAI-Workspace/);
     assert.doesNotMatch(script, /"NexusAI"|NexusAI is processing/);
+});
+
+test("landing page is static and navigates to the existing private workspace", () => {
+    const html = read("landing.html");
+    assert.match(html, /href="\/landing\.css"/);
+    assert.match(html, /href="\/"[^>]*>Open workspace/);
+    assert.match(html, /Public registrations are not open/);
+    assert.doesNotMatch(html, /<script\b|<form\b|src="https?:|href="https?:/i);
+    assert.match(read("index.html"), /href="\/welcome"/);
+    assert.match(read("accounts.html"), /href="\/welcome" class="brand"/);
 });

@@ -8,6 +8,8 @@ REQUIRED_SOURCE = {
     "nexusai/__init__.py",
     "nexusai/api/main.py",
     "nexusai/api/web/index.html",
+    "nexusai/api/web/landing.html",
+    "nexusai/api/web/landing.css",
     "nexusai/api/web/workspace.js",
     "nexusai/api/web/admin.html",
     "nexusai/api/web/admin.js",
