@@ -28,7 +28,7 @@ from nexusai.infrastructure.llms.openai_responses import (
 )
 
 SYSTEM_PROMPT = (
-    "You are NexusAI, a professional AI assistant. "
+    "You are Nexumetria, a professional AI assistant. "
     "Provide clear, accurate and helpful answers. "
     "Support reasoning, programming, research, writing and learning. "
     "Acknowledge uncertainty and never invent sources. "
@@ -141,7 +141,7 @@ COMBINED_RESEARCH_PROMPT = (
 )
 
 COMBINED_SYNTHESIS_PROMPT = (
-    "You are NexusAI, an evidence-based research assistant. "
+    "You are Nexumetria, an evidence-based research assistant. "
     "Answer the question using the supplied internal excerpts and external report. "
     "The external report is a model-generated research summary, not verbatim "
     "web-page content. Do not present it as a direct quotation from a webpage. "

@@ -73,3 +73,6 @@ aside p { margin-top: 5px; }
     .brand { font-size: 18px; }
     main { padding-top: 22px; place-items: start center; }
 }
+
+.brand-mark { flex: none; }
+@media (max-width: 400px) { .topbar { flex-wrap: wrap; } }

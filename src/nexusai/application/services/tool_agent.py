@@ -29,7 +29,7 @@ MAX_ACTION_SIZE = 12000
 MAX_AGENT_MEMORY_TURNS = 4
 MAX_AGENT_MEMORY_BYTES = 16_000
 
-AGENT_PROMPT = """You are NexusAI's read-only computational agent.
+AGENT_PROMPT = """You are Nexumetria's read-only computational agent.
 Return exactly one JSON object, without Markdown fences or additional text.
 Choose either:
 {"action":"tool","tool":"calculate","arguments":{"expression":"(20+5)*3"}}
@@ -311,7 +311,7 @@ def run_agent(
     raise ModelUnavailableError("Agent exhausted its action budget.")
 
 
-NATIVE_AGENT_PROMPT = """You are NexusAI's read-only computational assistant.
+NATIVE_AGENT_PROMPT = """You are Nexumetria's read-only computational assistant.
 Use the declared tools for calculations and descriptive statistics.
 Use actual tool results and correct rejected arguments when possible.
 Do not claim that a tool ran successfully if it was rejected.

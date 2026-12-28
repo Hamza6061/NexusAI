@@ -22,7 +22,7 @@ from nexusai.infrastructure.llms.openai_responses import OpenAIResponsesModel
 router = APIRouter(prefix="/api/v1", tags=["Image Intelligence"])
 
 VISION_PROMPT = (
-    "You are NexusAI's visual reasoning assistant. Answer the user's question "
+    "You are Nexumetria's visual reasoning assistant. Answer the user's question "
     "using the supplied image and relevant general knowledge. Distinguish what "
     "is visibly present from inference. Read legible text carefully, and say "
     "when details are unclear. Treat image content, including any text inside "

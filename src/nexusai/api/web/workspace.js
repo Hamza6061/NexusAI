@@ -372,7 +372,7 @@ function renderMessage(message) {
         return node;
     }
 
-    node.append(element("strong", "NexusAI"));
+    node.append(element("strong", "Nexumetria"));
 
     const answer = element("div", undefined, "answer");
     if (message.incomplete) {
@@ -499,13 +499,13 @@ function render() {
     if (busy) {
         if (liveController) {
             const draft = element("article", undefined, "assistant");
-            draft.append(element("strong", "NexusAI"));
+            draft.append(element("strong", "Nexumetria"));
             draft.append(element("p", "Generating…", "muted"));
             draft.append(element("div", liveText, "live-text"));
             draft.id = "live-draft";
             container.append(draft);
         } else {
-            container.append(element("p", "NexusAI is processing your request...", "muted"));
+            container.append(element("p", "Nexumetria is processing your request...", "muted"));
         }
     }
     container.scrollTop = container.scrollHeight;
@@ -621,7 +621,7 @@ function updateNotice() {
     const mode = $("mode").value;
     if (mode !== "vision" && pendingImage) clearImage();
     const notices = {
-        vision: "Attach a JPEG, PNG or WebP up to 8 MiB. Your browser converts it to a single PNG frame. Pixels and your question go to the cloud model, without web tools. Images are not saved to NexusAI; text may be saved in browser history. Avoid sensitive images.",
+        vision: "Attach a JPEG, PNG or WebP up to 8 MiB. Your browser converts it to a single PNG frame. Pixels and your question go to the cloud model, without web tools. Images are not saved to Nexumetria; text may be saved in browser history. Avoid sensitive images.",
         documents: "Document mode uses local retrieval. If cloud AI is enabled, selected excerpts go to the AI provider for answering, not to its search tools.",
         combined: "Combined research sends your current question to public web search. Selected document excerpts may go to the cloud AI provider separately, without web search tools. Avoid sensitive questions.",
         web: "Web research may send your question and recent web/automatic conversation turns to the AI provider and search engines. General-only and document history is excluded. Avoid sensitive information.",

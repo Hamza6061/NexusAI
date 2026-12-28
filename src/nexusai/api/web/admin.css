@@ -43,3 +43,6 @@ input{min-width:0;width:100%;padding:10px;border:1px solid var(--border);border-
 #performance-data summary{cursor:pointer;color:var(--accent)}
 #performance-heading{margin:0}#performance-uptime{margin:0}
 @media(max-width:960px){.performance-grid{grid-template-columns:1fr;gap:8px}}
+
+.mark{flex:none}
+@media(max-width:420px){.topbar{height:auto;min-height:60px;flex-wrap:wrap;padding-block:12px;gap:8px}}

@@ -160,3 +160,6 @@ body.initializing #workspace-startup {
 
 .agent-trace .agent-step { margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
 .agent-step pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.85rem; margin: 8px 0 0; }
+
+.brand > .logo { flex: none; }
+.brand > div:last-child { min-width: 0; overflow-wrap: anywhere; }
