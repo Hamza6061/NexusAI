@@ -9,6 +9,7 @@ let registrationMode = null;
 let emailPurpose = null;
 let requestedEmail = "";
 let proofPasswordVisible = false;
+let currentAccountId = null;
 
 function status(message, error = false) {
     $("status").textContent = message;
@@ -24,7 +25,7 @@ function setBusy(value) {
     for (const id of ["choose-login", "choose-register", "submit", "sign-out", "email", "password", "confirm-password", "toggle-password",
         "forgot-password", "proof-email", "request-code", "email-code", "proof-password",
         "proof-confirm", "toggle-proof-password", "complete-code", "resend-code",
-        "change-proof-email", "cancel-email-flow", "invitation-code"]) {
+        "change-proof-email", "cancel-email-flow", "invitation-code", "finish-onboarding"]) {
         $(id).disabled = value;
     }
 }
@@ -105,6 +106,8 @@ function showAccount(account) {
     )) {
         throw new Error("Invalid account response");
     }
+    currentAccountId = account ? account.id : null;
+    $("onboarding").hidden = true;
     $("signed-in").hidden = !account;
     $("signed-out").hidden = Boolean(account);
     $("account-email").textContent = account ? account.email : "";
@@ -120,19 +123,65 @@ function showAccount(account) {
     }
 }
 
-async function request(action, payload) {
+async function request(action, payload, accountId = null) {
     const options = {
         cache: "no-store", credentials: "same-origin", mode: "same-origin", redirect: "error",
     };
-    if (action !== "me" && action !== "capabilities") {
+    if (action !== "me" && action !== "capabilities" && action !== "onboarding") {
         options.method = "POST";
         if (payload) {
             options.headers = {"Content-Type": "application/json"};
             options.body = JSON.stringify(payload);
         }
     }
+    if (accountId !== null) {
+        options.headers = {...options.headers, "X-NexusAI-Workspace": accountId};
+    }
     return fetch("/api/v1/accounts/" + action, options);
 }
+
+async function loadOnboarding() {
+    $("onboarding").hidden = true;
+    const id = currentAccountId;
+    if (!id || !/^[a-f0-9]{32}$/.test(id)) return;
+    try {
+        const response = await request("onboarding", undefined, id);
+        if (response.status === 401 || response.status === 409) {
+            showAccount(null);
+            status("Account session changed. Sign in again.", true);
+            return;
+        }
+        if (response.status !== 200) return;
+        const value = await response.json();
+        if (id === currentAccountId && value && value.pending === true) {
+            $("onboarding").hidden = false;
+        }
+    } catch {
+        // Optional introduction failure never blocks an authenticated workspace.
+    }
+}
+$("finish-onboarding").addEventListener("click", async () => {
+    const id = currentAccountId;
+    if (busy || !id || $("signed-in").hidden || $("onboarding").hidden) return;
+    setBusy(true);
+    try {
+        const response = await request("onboarding/complete", undefined, id);
+        if (response.status === 401 || response.status === 409) {
+            showAccount(null);
+            status("Account session changed. Sign in again.", true);
+            return;
+        }
+        if (response.status !== 200 || (await response.json())?.pending !== false) {
+            throw new Error("Completion not confirmed.");
+        }
+        $("onboarding").hidden = true;
+        status("Introduction completed. Your workspace is ready.");
+    } catch {
+        status("Could not save introduction progress. You can still open the workspace.", true);
+    } finally {
+        setBusy(false);
+    }
+});
 
 async function initialise() {
     setBusy(true);
@@ -153,6 +202,7 @@ async function initialise() {
             if (!account) throw new Error("Invalid account response");
             showAccount(account);
             status("");
+            await loadOnboarding();
         } else if (response.status === 401) {
             showAccount(null);
             status("");
@@ -202,6 +252,7 @@ $("account-form").addEventListener("submit", async (event) => {
                 showAccount(account);
                 announceAccountChange();
                 status("");
+                await loadOnboarding();
             } else {
                 status("Account service returned an unexpected response. Reload to check your session.", true);
             }

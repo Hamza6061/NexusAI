@@ -168,6 +168,10 @@ class SQLiteAccountStore:
                     status TEXT NOT NULL CHECK(status IN ('active','suspended','deleting')),
                     quotas TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS account_onboarding (
+                    account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+                    completed_at INTEGER
+                );
                 CREATE TABLE IF NOT EXISTS verified_account_emails (
                     account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
                     verified_at INTEGER NOT NULL
@@ -227,6 +231,9 @@ class SQLiteAccountStore:
         db.execute(
             "INSERT INTO accounts (id,email,password_hash,created_at) VALUES (?,?,?,?)",
             (account.id, email, password_hash, now),
+        )
+        db.execute(
+            "INSERT INTO account_onboarding(account_id) VALUES (?)", (account.id,)
         )
         return account
 
@@ -552,6 +559,44 @@ class SQLiteAccountStore:
                 (digest, now),
             ).fetchone()
         return _account(row) if row else None
+
+    def onboarding(
+        self,
+        account_id: str,
+        token: str | None,
+        now: int,
+        *,
+        complete: bool = False,
+    ) -> bool:
+        """Read or dismiss first-use guidance for the current active session.
+
+        Missing rows represent accounts created before this feature.
+        """
+        digest = session_digest(token)
+        if digest is None:
+            raise AccountUnavailable()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE" if complete else "BEGIN")
+            session = db.execute(
+                ACCOUNT_SELECT + "JOIN account_sessions s ON s.account_id=a.id "
+                "WHERE s.digest=? AND s.expires_at>? AND a.id=? "
+                "AND COALESCE(c.status,'active')='active'",
+                (digest, now, account_id),
+            ).fetchone()
+            if session is None:
+                raise AccountUnavailable()
+            if complete:
+                db.execute(
+                    "UPDATE account_onboarding SET completed_at=? "
+                    "WHERE account_id=? AND completed_at IS NULL",
+                    (now, account_id),
+                )
+                return False
+            row = db.execute(
+                "SELECT completed_at FROM account_onboarding WHERE account_id=?",
+                (account_id,),
+            ).fetchone()
+            return row is not None and row["completed_at"] is None
 
     def end_session(self, token: str | None) -> None:
         digest = session_digest(token)

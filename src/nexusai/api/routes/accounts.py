@@ -301,6 +301,34 @@ def current_account(account: SignedInAccount) -> AccountResponse:
     return AccountResponse.model_validate(account)
 
 
+def _onboarding(
+    request: Request, store: SQLiteAccountStore, account: Account, *, complete: bool
+) -> dict[str, bool]:
+    if request.headers.getlist("X-NexusAI-Workspace") != [account.id]:
+        raise HTTPException(status_code=409)
+    try:
+        pending = store.onboarding(
+            account.id, request.cookies.get(COOKIE_NAME), int(time()), complete=complete
+        )
+    except AccountUnavailable:
+        raise HTTPException(status_code=401) from None
+    return {"pending": pending}
+
+
+@router.get("/api/v1/accounts/onboarding")
+def account_onboarding(
+    request: Request, store: Store, account: SignedInAccount
+) -> dict[str, bool]:
+    return _onboarding(request, store, account, complete=False)
+
+
+@router.post("/api/v1/accounts/onboarding/complete")
+def complete_onboarding(
+    request: Request, store: Store, account: SignedInAccount
+) -> dict[str, bool]:
+    return _onboarding(request, store, account, complete=True)
+
+
 @router.post("/api/v1/accounts/logout", status_code=204, response_class=Response)
 def logout(request: Request, store: Store) -> Response:
     store.end_session(request.cookies.get(COOKIE_NAME))

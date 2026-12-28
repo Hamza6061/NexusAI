@@ -1,4 +1,4 @@
-# Private registration and invitation controls (milestone 60A)
+# Private registration and invitation controls (milestones 60A–60B)
 
 All modes retain the existing private owner authentication boundary and HTTPS
 origin checks. They do not implement public signup, remove the owner gate, or
@@ -54,8 +54,12 @@ replacement. A raw code cannot be retrieved later and must not be included in
 issues or chat transcripts. The authorized administrator should share it
 privately with the intended recipient. The API does not send invitations
 automatically. Issuance is disabled outside invitation mode; list and revoke
-remain available for authorized administrators. A dashboard for administering
-invitations and new-user onboarding is planned for milestone 60B.
+remain available for authorized administrators. The administration dashboard now lists outstanding invitations and the configured
+registration policy. Issuance is available only in invitation mode; revocation
+requires confirmation. A newly issued code is displayed once in an ephemeral
+read-only field, cleared on refresh, navigation, tab hiding, another invitation
+action, or session invalidation. The dashboard does not email codes or change
+registration policy. If a code is lost, revoke and issue a replacement.
 
 ## Persistence and enrollment
 
@@ -87,18 +91,36 @@ digests; keep backup handling private. Restoring an older archive can restore
 older enrollment state, so review and revoke outstanding invitations after any
 future recovery before reopening enrollment.
 
+## First-use guidance
+
+New accounts created through either registration transaction receive an additive
+`account_onboarding` record. Existing accounts without a record are treated as
+already introduced; no conversation, document or credential is migrated. The
+account page shows optional guidance after the initial sign-in and until the
+user selects Finish introduction. Opening the workspace does not require
+completing this step. The completion timestamp survives restart, is idempotent,
+and is deleted by foreign-key cascade when the account is deleted.
+
+`GET /api/v1/accounts/onboarding` returns only `{"pending": true|false}`;
+`POST /api/v1/accounts/onboarding/complete` returns `{"pending": false}`.
+Both require owner access, a current active session and an exact workspace
+identity header. Completion rechecks the unexpired session inside the write
+transaction. The guide never modifies roles, provider settings, quotas or
+workspace content. No account or onboarding state is stored in browser storage.
+
 ## Validate offline
 
 ```bash
 python -m pytest tests/unit/test_registration_invitations.py \
     tests/integration/test_registration_controls.py \
     tests/unit/test_account_email.py \
-    tests/integration/test_account_email_api.py -q
+    tests/integration/test_account_email_api.py \
+    tests/unit/test_account_onboarding.py \
+    tests/integration/test_account_onboarding_api.py -q
 node --test tests/frontend/*.cjs
 ```
 
 All new tests use synthetic addresses and temporary databases. No paid model
 or actual email calls are needed. The default deployment remains private.
-Real email delivery, administrator dashboard interaction, new-user onboarding,
-additional public abuse controls, security findings review and public readiness
-remain future work.
+Real email delivery, additional public abuse controls, security findings review
+and public readiness remain future work.

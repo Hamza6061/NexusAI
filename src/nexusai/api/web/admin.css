@@ -46,3 +46,11 @@ input{min-width:0;width:100%;padding:10px;border:1px solid var(--border);border-
 
 .mark{flex:none}
 @media(max-width:420px){.topbar{height:auto;min-height:60px;flex-wrap:wrap;padding-block:12px;gap:8px}}
+
+#invitation-form,#invitation-secret{margin:16px 0}
+#invitation-form label,#invitation-secret label{display:block;font-size:13px;font-weight:600;margin-bottom:8px}
+.invitation-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.invitation-controls input{flex:1;min-width:min(100%,240px)}
+.invitation-secret{background:#101915;border:1px solid var(--border);border-radius:10px;padding:14px}
+#issued-code{font-family:ui-monospace,monospace;font-size:13px}
+#invitation-status[data-error="true"]{color:var(--danger)}

@@ -591,3 +591,63 @@ test("invitation input is masked, initially hidden and cleared on cancellation",
     assert.equal(app.element("invitation-field").hidden, true);
     assert.equal(app.calls.length, 2);
 });
+
+const onboardingAccount = {id: "a".repeat(32), email: "new@example.com"};
+
+test("new account sees optional introduction and completion is session bound", async () => {
+    const app = harness([
+        {status: 200, data: onboardingAccount},
+        {status: 200, data: {pending: true}},
+        {status: 200, data: {pending: false}},
+    ]);
+    await app.ready;
+    assert.equal(app.element("onboarding").hidden, false);
+    assert.equal(app.calls[2].url, "/api/v1/accounts/onboarding");
+    assert.equal(app.calls[2].options.headers["X-NexusAI-Workspace"], onboardingAccount.id);
+    await app.click("finish-onboarding");
+    assert.equal(app.calls[3].url, "/api/v1/accounts/onboarding/complete");
+    assert.equal(app.calls[3].options.method, "POST");
+    assert.equal(app.calls[3].options.headers["X-NexusAI-Workspace"], onboardingAccount.id);
+    assert.equal(app.element("onboarding").hidden, true);
+    assert.match(app.element("status").textContent, /Introduction completed/);
+});
+
+test("existing account or unavailable introduction does not block workspace", async () => {
+    for (const result of [{status: 200, data: {pending: false}}, {status: 503},
+        {status: 200, data: {pending: "true"}}, new Error("offline")]) {
+        const app = harness([{status: 200, data: onboardingAccount}, result]);
+        await app.ready;
+        assert.equal(app.element("onboarding").hidden, true);
+        assert.equal(app.element("signed-in").hidden, false);
+        assert.equal(await app.click("open-workspace"), false);
+    }
+});
+
+test("failed completion keeps introduction and stale identity closes the account view", async () => {
+    const app = harness([
+        {status: 200, data: onboardingAccount},
+        {status: 200, data: {pending: true}},
+        {status: 503},
+        {status: 409},
+    ]);
+    await app.ready;
+    await app.click("finish-onboarding");
+    assert.equal(app.element("onboarding").hidden, false);
+    assert.match(app.element("status").textContent, /Could not save/);
+    await app.click("finish-onboarding");
+    assert.equal(app.element("onboarding").hidden, true);
+    assert.equal(app.element("signed-in").hidden, true);
+    assert.match(app.element("status").textContent, /session changed/);
+});
+
+test("successful sign-out removes first-use guidance", async () => {
+    const app = harness([
+        {status: 200, data: onboardingAccount},
+        {status: 200, data: {pending: true}},
+        {status: 204},
+    ]);
+    await app.ready;
+    await app.click("sign-out");
+    assert.equal(app.element("onboarding").hidden, true);
+    assert.equal(app.element("signed-in").hidden, true);
+});

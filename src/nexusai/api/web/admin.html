@@ -77,6 +77,36 @@
                 <p class="subtle">Process-local counters reset on app restart. HTTP latency covers completion of the response, including streaming. Agent totals count returned traces only; failed or interrupted calls can still incur provider usage. Monthly spend above uses the persistent usage ledger.</p>
             </div>
         </section>
+        <section class="panel" aria-labelledby="invitation-heading">
+            <h2 id="invitation-heading">Registration and invitations</h2>
+            <p id="invitation-status" role="status" aria-live="polite">Loading registration controls…</p>
+            <div id="invitation-data" hidden>
+                <p id="registration-mode" class="subtle"></p>
+                <form id="invitation-form" method="post" action="/admin" hidden>
+                    <label for="invitation-email">Invite an email address</label>
+                    <div class="invitation-controls">
+                        <input id="invitation-email" type="email" required maxlength="254" autocomplete="off" placeholder="name@example.com">
+                        <button class="primary" type="submit">Issue invitation</button>
+                    </div>
+                    <p class="subtle">The invitation is single-use and expires after seven days. Share it privately with the intended recipient. No email is sent by issuing an invitation.</p>
+                </form>
+                <div id="invitation-secret" class="invitation-secret" hidden>
+                    <label for="issued-code">New invitation code (shown once)</label>
+                    <div class="invitation-controls">
+                        <input id="issued-code" type="text" readonly autocomplete="off" spellcheck="false">
+                        <button id="clear-invitation" type="button">Clear code</button>
+                    </div>
+                    <p class="subtle">Copy the code manually before switching tabs or leaving this page. It will not be recoverable; revoke and reissue if lost.</p>
+                </div>
+                <p id="invitation-empty" class="subtle" hidden>No outstanding invitations.</p>
+                <div class="table-scroll">
+                    <table aria-label="Outstanding invitations">
+                        <thead><tr><th>Email</th><th>Issued</th><th>Expires</th><th></th></tr></thead>
+                        <tbody id="invitations"></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
         <section class="panel">
             <h2>Accounts</h2>
             <div class="table-scroll">

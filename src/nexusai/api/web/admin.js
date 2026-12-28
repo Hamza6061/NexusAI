@@ -16,6 +16,8 @@ let defaults = {};
 let selected = null;
 let busy = false;
 let auditBefore = null;
+let registrationMode = null;
+let invitationEpoch = 0;
 const workspace = NexusWorkspace.createClient({onInvalid() {
     selected = null;
     defaults = {};
@@ -23,6 +25,7 @@ const workspace = NexusWorkspace.createClient({onInvalid() {
     $("audit").replaceChildren();
     $("account-usage").replaceChildren();
     clearMetrics();
+    clearInvitations();
     $("quota-fields").replaceChildren();
     $("selected-email").textContent = "";
     $("selected-id").textContent = "";
@@ -59,7 +62,7 @@ function row(values) {
     for (const value of values) tr.append(node("td", value));
     return tr;
 }
-async function request(path, payload) {
+async function request(path, payload, expectedStatus) {
     const options = payload === undefined ? {} : {
         method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload)
     };
@@ -69,7 +72,10 @@ async function request(path, payload) {
         throw new Error("Administrator access unavailable.");
     }
     if (!response.ok) throw new Error("Operation failed (" + response.status + ").");
-    const value = await response.json();
+    if (expectedStatus !== undefined && response.status !== expectedStatus) {
+        throw new Error("Unexpected response.");
+    }
+    const value = response.status === 204 ? null : await response.json();
     await workspace.verify();
     if (workspace.closed) throw new Error("Session closed.");
     return value;
@@ -215,6 +221,131 @@ async function loadMetrics() {
     }
 }
 
+const registrationLabels = {
+    owner: "Owner-controlled registration",
+    closed: "Registration closed",
+    invitation: "Invitation-only registration",
+};
+function invitationNotice(message, error = false) {
+    $("invitation-status").textContent = message;
+    $("invitation-status").dataset.error = String(error);
+}
+function clearInvitationCode() {
+    invitationEpoch++;
+    $("issued-code").value = "";
+    $("invitation-secret").hidden = true;
+}
+function clearInvitations() {
+    clearInvitationCode();
+    registrationMode = null;
+    $("invitation-email").value = "";
+    $("invitation-data").hidden = true;
+    $("invitation-form").hidden = true;
+    $("registration-mode").textContent = "";
+    $("invitations").replaceChildren();
+    $("invitation-empty").hidden = true;
+    invitationNotice("");
+}
+function validInvitation(value) {
+    return value && typeof value.id === "string" && /^[a-f0-9]{32}$/.test(value.id)
+        && typeof value.email === "string" && value.email.length > 0 && value.email.length <= 254
+        && Number.isSafeInteger(value.created_at) && value.created_at >= 0
+        && Number.isSafeInteger(value.expires_at) && value.expires_at > value.created_at
+        && value.expires_at <= 8640000000000;
+}
+function renderInvitations(value) {
+    if (!value || !Object.hasOwn(registrationLabels, value.registration_mode)
+        || !Array.isArray(value.invitations) || value.invitations.length > 100
+        || !value.invitations.every(validInvitation)
+        || new Set(value.invitations.map(item => item.id)).size !== value.invitations.length) {
+        clearInvitations();
+        throw new Error("Invalid invitation report.");
+    }
+    registrationMode = value.registration_mode;
+    $("registration-mode").textContent = registrationLabels[registrationMode] +
+        ". Private owner access remains required.";
+    $("invitation-form").hidden = registrationMode !== "invitation";
+    $("invitation-empty").hidden = value.invitations.length !== 0;
+    const list = $("invitations");
+    list.replaceChildren();
+    for (const item of value.invitations) {
+        const tr = row([item.email, stamp(item.created_at), stamp(item.expires_at)]);
+        const td = node("td");
+        const button = node("button", "Revoke");
+        button.type = "button";
+        button.className = "danger";
+        button.addEventListener("click", () => {
+            if (!busy && !workspace.closed && confirm("Revoke this invitation and any pending registration proof?")) {
+                void operation(() => revokeInvitation(item.id));
+            }
+        });
+        td.append(button);
+        tr.append(td);
+        list.append(tr);
+    }
+    $("invitation-data").hidden = false;
+    invitationNotice("");
+}
+async function loadInvitations() {
+    try {
+        renderInvitations(await request("/api/v1/admin/invitations"));
+    } catch (error) {
+        clearInvitations();
+        if (workspace.closed) throw error;
+        invitationNotice("Registration controls unavailable. Refresh to retry.", true);
+    }
+}
+async function issueInvitation() {
+    clearInvitationCode();
+    const epoch = invitationEpoch;
+    const email = $("invitation-email").value.trim();
+    try {
+        const value = await request("/api/v1/admin/invitations", {email}, 201);
+        if (!value || !validInvitation(value.invitation)
+            || typeof value.code !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value.code)) {
+            throw new Error("Invalid issue response.");
+        }
+        $("invitation-email").value = "";
+        await loadInvitations();
+        if (epoch === invitationEpoch && !workspace.closed && document.visibilityState === "visible") {
+            $("issued-code").value = value.code;
+            $("invitation-secret").hidden = false;
+            invitationNotice("Invitation issued. Copy the code before leaving this page.");
+        } else if (!workspace.closed) {
+            invitationNotice("Invitation issued; code unavailable. Refresh, revoke and reissue if needed.", true);
+        }
+    } catch {
+        if (!workspace.closed) {
+            await loadInvitations();
+            invitationNotice("Invitation issue could not be confirmed. Refresh the list before retrying.", true);
+        }
+    }
+}
+async function revokeInvitation(id) {
+    clearInvitationCode();
+    try {
+        await request("/api/v1/admin/invitations/" + id + "/revoke", {}, 204);
+        await loadInvitations();
+        if (!$("invitation-data").hidden) invitationNotice("Invitation revoked.");
+    } catch {
+        if (!workspace.closed) {
+            await loadInvitations();
+            invitationNotice("Revocation could not be confirmed. Refresh before retrying.", true);
+        }
+    }
+}
+$("invitation-form").addEventListener("submit", event => {
+    event.preventDefault();
+    if (!busy && !workspace.closed && registrationMode === "invitation") {
+        void operation(issueInvitation);
+    }
+});
+$("clear-invitation").addEventListener("click", () => {
+    if (busy || workspace.closed || $("invitation-secret").hidden) return;
+    clearInvitationCode();
+    invitationNotice("Code cleared. Revoke and reissue if a replacement is needed.");
+});
+
 function renderAccount(value) {
     const account = value.account;
     selected = account;
@@ -273,10 +404,12 @@ async function loadAudit(older = false) {
     $("older").hidden = value.events.length < 100;
 }
 async function refresh() {
+    clearInvitations();
     renderOverview(await request("/api/v1/admin/overview"));
     await loadMetrics();
     if (selected) await selectAccount(selected.id);
     await loadAudit();
+    await loadInvitations();
     $("dashboard").hidden = false;
     notice("Administration connected.");
 }
@@ -340,8 +473,12 @@ async function initialize() {
             const channel = new BroadcastChannel("nexusai-workspace-session");
             channel.onmessage = () => workspace.invalidate();
         }
-        document.addEventListener("visibilitychange", verify);
-        window.addEventListener("pageshow", event => { if (event.persisted) void verify(); });
+        document.addEventListener("visibilitychange", () => {
+            if (document.visibilityState !== "visible") clearInvitationCode();
+            else void verify();
+        });
+        window.addEventListener("pagehide", () => workspace.invalidate());
+        window.addEventListener("pageshow", event => { if (event.persisted) window.location.reload(); });
         setInterval(verify, 10000);
         await operation(refresh);
     } catch {

@@ -6,10 +6,10 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-function dashboard() {
+function dashboard(responses = []) {
     const elements = new Map();
     const element = () => ({
-        textContent: "", children: [], dataset: {}, hidden: false,
+        textContent: "", value: "", children: [], dataset: {}, hidden: false,
         append(...children) { this.children.push(...children); },
         replaceChildren(...children) { this.children = children; },
         addEventListener() {}
@@ -19,12 +19,26 @@ function dashboard() {
         return elements.get(id);
     };
     let invalidate;
+    const calls = [];
+    const client = {
+        initialize: () => new Promise(() => {}),
+        closed: false,
+        verify: async () => { if (client.closed) throw new Error("Closed"); },
+        request: async (url, options) => {
+            calls.push({url, options});
+            assert.ok(responses.length, "Unexpected request");
+            const result = await responses.shift();
+            return {ok: result.status >= 200 && result.status < 300, status: result.status,
+                json: async () => result.data};
+        },
+        invalidate() { client.closed = true; invalidate(); }
+    };
     const context = vm.createContext({
-        document: {getElementById: get, createElement: element},
+        document: {getElementById: get, createElement: element, visibilityState: "visible"},
         NexusWorkspace: {
             createClient({onInvalid}) {
                 invalidate = onInvalid;
-                return {initialize: () => new Promise(() => {})};
+                return client;
             }
         }
     });
@@ -55,7 +69,9 @@ function dashboard() {
             answered: 0, not_answered: 0
         }]))
     })`, context);
-    return {get, report, invalidate, render: value => {
+    return {get, report, invalidate: () => client.invalidate(), calls,
+        evaluate: expression => vm.runInContext(expression, context),
+        render: value => {
         context.report = value;
         vm.runInContext("renderMetrics(report)", context);
     }};
@@ -84,4 +100,86 @@ test("unsupported report clears the previous snapshot", () => {
     assert.throws(() => ui.render({...ui.report, schema_version: 2}), /Unsupported/);
     assert.equal(ui.get("performance-data").hidden, true);
     assert.equal(ui.get("performance-routes").children.length, 0);
+});
+
+const invitation = {
+    id: "a".repeat(32), email: "pilot@example.com", created_at: 100, expires_at: 200
+};
+const listing = {registration_mode: "invitation", invitations: [invitation]};
+const code = "z".repeat(43);
+
+test("registration policy controls issuance and renders invitation metadata as text", () => {
+    const ui = dashboard();
+    ui.evaluate('renderInvitations(' + JSON.stringify(listing) + ')');
+    assert.equal(ui.get("invitation-form").hidden, false);
+    assert.equal(ui.get("invitations").children[0].children[0].textContent, invitation.email);
+    ui.evaluate('renderInvitations(' + JSON.stringify({...listing, registration_mode: "closed"}) + ')');
+    assert.equal(ui.get("invitation-form").hidden, true);
+    assert.equal(ui.get("invitations").children.length, 1);
+    assert.throws(() => ui.evaluate('renderInvitations(' +
+        JSON.stringify({...listing, invitations: [{...invitation, id: "../other"}]}) + ')'), /Invalid/);
+    assert.equal(ui.get("invitation-data").hidden, true);
+    assert.equal(ui.get("invitations").children.length, 0);
+});
+
+test("issue sends only email and shows one-time code until cleared", async () => {
+    const ui = dashboard([{status: 201, data: {invitation, code}}, {status: 200, data: listing}]);
+    ui.get("invitation-email").value = invitation.email;
+    await ui.evaluate("issueInvitation()");
+    assert.equal(ui.calls[0].url, "/api/v1/admin/invitations");
+    assert.deepEqual(JSON.parse(ui.calls[0].options.body), {email: invitation.email});
+    assert.equal(ui.get("issued-code").value, code);
+    assert.equal(ui.get("invitation-secret").hidden, false);
+    ui.evaluate("clearInvitationCode()");
+    assert.equal(ui.get("issued-code").value, "");
+    assert.equal(ui.get("invitation-secret").hidden, true);
+});
+
+test("invalidation clears one-time code and invitation metadata", async () => {
+    const ui = dashboard([{status: 201, data: {invitation, code}}, {status: 200, data: listing}]);
+    await ui.evaluate("issueInvitation()");
+    ui.invalidate();
+    assert.equal(ui.get("issued-code").value, "");
+    assert.equal(ui.get("invitation-data").hidden, true);
+    assert.equal(ui.get("invitations").children.length, 0);
+});
+
+test("a late issue response cannot reveal a code after session loss", async () => {
+    let resolve;
+    const ui = dashboard([new Promise(done => { resolve = done; })]);
+    const action = ui.evaluate("issueInvitation()");
+    ui.invalidate();
+    resolve({status: 201, data: {invitation, code}});
+    await action;
+    assert.equal(ui.get("issued-code").value, "");
+    assert.equal(ui.get("invitation-secret").hidden, true);
+});
+
+test("revocation uses the identifier and verifies the 204 without JSON", async () => {
+    const ui = dashboard([{status: 204}, {status: 200, data: {...listing, invitations: []}}]);
+    await ui.evaluate('revokeInvitation("' + invitation.id + '")');
+    assert.equal(ui.calls[0].url, "/api/v1/admin/invitations/" + invitation.id + "/revoke");
+    assert.equal(ui.calls[0].options.method, "POST");
+    assert.equal(ui.get("invitation-empty").hidden, false);
+    assert.equal(ui.get("invitation-status").textContent, "Invitation revoked.");
+});
+
+test("malformed issue receipt never reveals a code", async () => {
+    const ui = dashboard([{status: 201, data: {invitation, code: "invalid"}}, {status: 200, data: listing}]);
+    await ui.evaluate("issueInvitation()");
+    assert.equal(ui.get("issued-code").value, "");
+    assert.equal(ui.get("invitation-secret").hidden, true);
+    assert.match(ui.get("invitation-status").textContent, /could not be confirmed/);
+});
+
+test("clearing while issuance is in flight suppresses the late receipt", async () => {
+    let resolve;
+    const ui = dashboard([new Promise(done => { resolve = done; }), {status: 200, data: listing}]);
+    const action = ui.evaluate("issueInvitation()");
+    ui.evaluate("clearInvitationCode()");
+    resolve({status: 201, data: {invitation, code}});
+    await action;
+    assert.equal(ui.get("issued-code").value, "");
+    assert.equal(ui.get("invitation-secret").hidden, true);
+    assert.match(ui.get("invitation-status").textContent, /code unavailable/);
 });

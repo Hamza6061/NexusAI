@@ -106,3 +106,9 @@ button:disabled, input:disabled, a[aria-disabled="true"] { opacity: .6; cursor: 
     form { gap: 15px; }
     .mode-switch { margin-bottom: 20px; }
 }
+
+.onboarding{border:1px solid var(--line);border-radius:12px;padding:18px;margin:18px 0}
+.onboarding h2{font-size:18px;margin:0 0 8px}
+.onboarding ol{padding-left:22px;line-height:1.55;margin:12px 0}
+.onboarding li+li{margin-top:10px}
+.onboarding button{margin-top:14px;width:100%}
