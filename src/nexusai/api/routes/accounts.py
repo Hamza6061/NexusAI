@@ -1,25 +1,42 @@
 """Owner-protected pilot registration, login and session lifecycle."""
 
+import logging
 from time import time
 from typing import Annotated, cast
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Request,
+    Response,
+)
 from fastapi.responses import FileResponse
 
 from nexusai.api.routes.workspace import WEB_DIRECTORY, WORKSPACE_HEADERS
-from nexusai.api.schemas.accounts import AccountCredentials, AccountResponse
+from nexusai.api.schemas.accounts import (
+    AccountCredentials,
+    AccountEmail,
+    AccountEmailCompletion,
+    AccountResponse,
+)
 from nexusai.application.services.passwords import (
     hash_password,
     verify_password,
     verify_unknown_password,
 )
 from nexusai.core.config import Settings
+from nexusai.domain.interfaces.account_email import AccountEmailSender, EmailPurpose
 from nexusai.infrastructure.repositories.account_store import (
     COOKIE_NAME,
+    EMAIL_CODE_SECONDS,
     Account,
     AccountUnavailable,
     SQLiteAccountStore,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def require_private_pilot(request: Request) -> None:
@@ -74,7 +91,13 @@ def account_script() -> FileResponse:
 
 
 @router.post("/api/v1/accounts/register", status_code=201)
-def register(payload: AccountCredentials, store: Store) -> AccountResponse:
+def register(
+    payload: AccountCredentials, request: Request, store: Store
+) -> AccountResponse:
+    settings = cast(Settings, request.app.state.settings)
+    if settings.account_email_enabled:
+        # Do not permit the old registration route to bypass mailbox proof.
+        raise HTTPException(status_code=409)
     digest = hash_password(payload.password.get_secret_value())
     try:
         account = store.register(payload.email, digest, int(time()))
@@ -97,7 +120,10 @@ def login(
 
     try:
         token = store.start_session(
-            credential.account.id, request.cookies.get(COOKIE_NAME), int(time())
+            credential.account.id,
+            request.cookies.get(COOKIE_NAME),
+            int(time()),
+            expected_password_hash=credential.password_hash,
         )
     except AccountUnavailable:
         raise HTTPException(status_code=401) from None
@@ -110,6 +136,99 @@ def login(
         path="/",
     )
     return AccountResponse.model_validate(credential.account)
+
+
+def require_email_sender(request: Request) -> AccountEmailSender:
+    settings = cast(Settings, request.app.state.settings)
+    sender = cast(AccountEmailSender | None, request.app.state.account_email_sender)
+    if not settings.account_email_enabled or sender is None:
+        raise HTTPException(status_code=404)
+    return sender
+
+
+EmailSender = Annotated[AccountEmailSender, Depends(require_email_sender)]
+
+
+def _deliver_code(
+    sender: AccountEmailSender, email: str, purpose: EmailPurpose, code: str
+) -> None:
+    try:
+        sender.send_code(email, purpose, code, EMAIL_CODE_SECONDS)
+    except Exception:
+        # Never include a recipient, secret, provider response or exception body.
+        logger.warning("Account email delivery could not be confirmed.")
+
+
+def _deliver_reset_notice(sender: AccountEmailSender, email: str) -> None:
+    try:
+        sender.send_reset_notice(email)
+    except Exception:
+        logger.warning("Account reset notification could not be confirmed.")
+
+
+def _request_email_code(
+    payload: AccountEmail,
+    sender: AccountEmailSender,
+    store: SQLiteAccountStore,
+    tasks: BackgroundTasks,
+    purpose: EmailPurpose,
+) -> Response:
+    code = store.issue_email_code(payload.email, purpose, int(time()))
+    if code is not None:
+        # Delivery happens after the generic HTTP response; no mailbox or code
+        # is returned to the requester, even when the delivery adapter fails.
+        tasks.add_task(_deliver_code, sender, payload.email, purpose, code)
+    return Response(status_code=202)
+
+
+@router.post(
+    "/api/v1/accounts/email/register/request", status_code=202, response_class=Response
+)
+def request_registration_code(
+    payload: AccountEmail, sender: EmailSender, store: Store, tasks: BackgroundTasks
+) -> Response:
+    return _request_email_code(payload, sender, store, tasks, "register")
+
+
+@router.post("/api/v1/accounts/email/register/complete", status_code=201)
+def complete_registration(
+    payload: AccountEmailCompletion, _sender: EmailSender, store: Store
+) -> AccountResponse:
+    digest = hash_password(payload.password.get_secret_value())
+    account = store.register_verified(
+        payload.code.get_secret_value(), digest, int(time())
+    )
+    if account is None:
+        raise HTTPException(status_code=400)
+    return AccountResponse.model_validate(account)
+
+
+@router.post(
+    "/api/v1/accounts/email/reset/request", status_code=202, response_class=Response
+)
+def request_reset_code(
+    payload: AccountEmail, sender: EmailSender, store: Store, tasks: BackgroundTasks
+) -> Response:
+    return _request_email_code(payload, sender, store, tasks, "reset")
+
+
+@router.post(
+    "/api/v1/accounts/email/reset/complete", status_code=204, response_class=Response
+)
+def complete_reset(
+    payload: AccountEmailCompletion,
+    sender: EmailSender,
+    store: Store,
+    tasks: BackgroundTasks,
+) -> Response:
+    digest = hash_password(payload.password.get_secret_value())
+    email = store.reset_verified_password(
+        payload.code.get_secret_value(), digest, int(time())
+    )
+    if email is None:
+        raise HTTPException(status_code=400)
+    tasks.add_task(_deliver_reset_notice, sender, email)
+    return Response(status_code=204)
 
 
 def authenticated_account(request: Request, store: Store) -> Account:

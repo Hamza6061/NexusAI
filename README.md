@@ -44,3 +44,11 @@ security regression policies.
 
 See [container security and vulnerability management](docs/deployment/container-security.md)
 for scanning, baseline review and deployment restrictions.
+
+## Account email lifecycle
+
+The opt-in private backend foundation supports one-time email registration
+proof and password recovery for verified ordinary accounts. It is disabled by
+default and requires explicit delivery adapter injection. See
+[account email lifecycle](docs/architecture/account-email-lifecycle.md)
+for the offline tests, migration boundaries and remaining rollout work.

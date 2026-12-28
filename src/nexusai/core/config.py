@@ -51,6 +51,8 @@ class Settings(BaseSettings):
 
     # Private, single-owner deployment. Never reuse the cloud provider key.
     private_accounts_enabled: bool = False
+    # Requires explicit sender injection; no live email transport is configured.
+    account_email_enabled: bool = False
     tenant_workspaces_enabled: bool = False
     # Optional durable account usage controls (private tenant mode only).
     usage_limits_enabled: bool = False
@@ -131,6 +133,16 @@ class Settings(BaseSettings):
             self.environment != "production" or not self.private_accounts_enabled
         ):
             raise ValueError("Tenant workspaces require production private accounts.")
+        if self.account_email_enabled and not (
+            self.environment == "production"
+            and self.private_accounts_enabled
+            and self.tenant_workspaces_enabled
+            and self.deployment_origin
+            and self.deployment_token
+        ):
+            raise ValueError(
+                "Account email requires the protected private tenant mode."
+            )
         if self.administration_enabled and not self.usage_limits_enabled:
             raise ValueError(
                 "Administration requires isolated workspaces and usage limits."

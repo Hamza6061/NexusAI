@@ -27,6 +27,7 @@ from nexusai.core.config import Settings, get_settings
 from nexusai.core.logging import configure_logging
 from nexusai.core.maintenance import maintenance_lock
 from nexusai.core.operations_metrics import OperationsMetrics
+from nexusai.domain.interfaces.account_email import AccountEmailSender
 
 if TYPE_CHECKING:
     from nexusai.application.services.rag import RagService
@@ -37,10 +38,13 @@ def create_app(
     *,
     rag_factory: Callable[[], RagService] | None = None,
     tenant_rag_factory: Callable[[Path], RagService] | None = None,
+    account_email_sender: AccountEmailSender | None = None,
 ) -> FastAPI:
     """Create a configured NexusAI application."""
 
     config = get_settings() if settings is None else settings
+    if config.account_email_enabled != (account_email_sender is not None):
+        raise ValueError("Account email requires an explicit enabled sender.")
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -79,6 +83,7 @@ def create_app(
     metrics = OperationsMetrics()
     app.state.operations_metrics = metrics
     app.state.settings = config
+    app.state.account_email_sender = account_email_sender
     app.state.rag_runtime = RagRuntime(config, rag_factory)
     app.state.tenant_rag_runtime = TenantRagRuntime(config, tenant_rag_factory)
 

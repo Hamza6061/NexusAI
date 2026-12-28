@@ -14,10 +14,14 @@ from typing import Final, Literal
 from uuid import uuid4
 
 from nexusai.core.account_policy import AccountQuotas
+from nexusai.domain.interfaces.account_email import EmailPurpose
 
 COOKIE_NAME: Final = "__Host-nexusai-account"
 SESSION_SECONDS: Final = 8 * 60 * 60
 MAX_ACCOUNTS: Final = 100
+EMAIL_CODE_SECONDS: Final = 15 * 60
+EMAIL_RESEND_SECONDS: Final = 90
+MAX_EMAIL_CHALLENGES: Final = 500
 _TOKEN_PATTERN: Final = re.compile(r"[A-Za-z0-9_-]{43}")
 
 
@@ -154,6 +158,23 @@ class SQLiteAccountStore:
                     status TEXT NOT NULL CHECK(status IN ('active','suspended','deleting')),
                     quotas TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS verified_account_emails (
+                    account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+                    verified_at INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS account_email_challenges (
+                    digest TEXT PRIMARY KEY,
+                    email TEXT NOT NULL,
+                    purpose TEXT NOT NULL CHECK(purpose IN ('register','reset')),
+                    account_id TEXT REFERENCES accounts(id) ON DELETE CASCADE,
+                    issued_at INTEGER NOT NULL,
+                    expires_at INTEGER NOT NULL,
+                    UNIQUE(email,purpose),
+                    CHECK((purpose='register' AND account_id IS NULL)
+                        OR (purpose='reset' AND account_id IS NOT NULL))
+                );
+                CREATE INDEX IF NOT EXISTS account_email_challenges_owner
+                    ON account_email_challenges(account_id);
                 CREATE TABLE IF NOT EXISTS administration_audit (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     actor_id TEXT NOT NULL,
@@ -173,22 +194,161 @@ class SQLiteAccountStore:
             with db:
                 yield db
 
-    def register(self, email: str, password_hash: str, now: int) -> Account:
+    @staticmethod
+    def _insert_account(
+        db: sqlite3.Connection, email: str, password_hash: str, now: int
+    ) -> Account:
         account = Account(uuid4().hex, email, now)
+        count = db.execute("SELECT COUNT(*) FROM accounts").fetchone()[0]
+        if count >= MAX_ACCOUNTS:
+            raise AccountUnavailable()
+        db.execute(
+            "INSERT INTO accounts (id,email,password_hash,created_at) VALUES (?,?,?,?)",
+            (account.id, email, password_hash, now),
+        )
+        return account
+
+    def register(self, email: str, password_hash: str, now: int) -> Account:
         try:
             with self._connect() as db:
                 # Serialize the capacity check and insert, including concurrent requests.
                 db.execute("BEGIN IMMEDIATE")
-                count = db.execute("SELECT COUNT(*) FROM accounts").fetchone()[0]
-                if count >= MAX_ACCOUNTS:
-                    raise AccountUnavailable()
-                db.execute(
-                    "INSERT INTO accounts (id,email,password_hash,created_at) VALUES (?,?,?,?)",
-                    (account.id, email, password_hash, now),
-                )
+                return self._insert_account(db, email, password_hash, now)
         except sqlite3.IntegrityError:
             raise AccountUnavailable() from None
-        return account
+
+    def issue_email_code(
+        self, email: str, purpose: EmailPurpose, now: int
+    ) -> str | None:
+        """Issue a bounded, expiring challenge only for an eligible mailbox.
+
+        The returned secret is for the injected sender only. Store only its digest.
+        Never create an account or change credentials when a code is requested.
+        """
+        token = token_urlsafe(32)
+        digest = sha256(token.encode("ascii")).hexdigest()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "DELETE FROM account_email_challenges WHERE expires_at<=?", (now,)
+            )
+            row = db.execute(ACCOUNT_SELECT + "WHERE a.email=?", (email,)).fetchone()
+            account_id: str | None = None
+            if purpose == "register":
+                if row is not None:
+                    return None
+                count = db.execute("SELECT COUNT(*) FROM accounts").fetchone()[0]
+                if count >= MAX_ACCOUNTS:
+                    return None
+            elif purpose == "reset":
+                if row is None:
+                    return None
+                account = _account(row)
+                verified = db.execute(
+                    "SELECT 1 FROM verified_account_emails WHERE account_id=?",
+                    (account.id,),
+                ).fetchone()
+                # Privileged and legacy unverified accounts require operator recovery.
+                if not verified or account.status != "active" or account.role != "user":
+                    return None
+                account_id = account.id
+            else:
+                raise ValueError("Unknown email challenge purpose.")
+            existing = db.execute(
+                "SELECT issued_at FROM account_email_challenges WHERE email=? AND purpose=?",
+                (email, purpose),
+            ).fetchone()
+            if existing and int(existing["issued_at"]) + EMAIL_RESEND_SECONDS > now:
+                return None
+            count = db.execute(
+                "SELECT COUNT(*) FROM account_email_challenges"
+            ).fetchone()[0]
+            if existing is None and count >= MAX_EMAIL_CHALLENGES:
+                return None
+            db.execute(
+                """
+                INSERT INTO account_email_challenges
+                    (digest,email,purpose,account_id,issued_at,expires_at)
+                VALUES(?,?,?,?,?,?)
+                ON CONFLICT(email,purpose) DO UPDATE SET
+                    digest=excluded.digest,account_id=excluded.account_id,
+                    issued_at=excluded.issued_at,expires_at=excluded.expires_at
+                """,
+                (digest, email, purpose, account_id, now, now + EMAIL_CODE_SECONDS),
+            )
+        return token
+
+    def register_verified(
+        self, code: str, password_hash: str, now: int
+    ) -> Account | None:
+        """Atomically create the first account only after mailbox proof."""
+        digest = session_digest(code)
+        if digest is None:
+            return None
+        try:
+            with self._connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                row = db.execute(
+                    "SELECT email FROM account_email_challenges "
+                    "WHERE digest=? AND purpose='register' AND expires_at>?",
+                    (digest, now),
+                ).fetchone()
+                if row is None:
+                    return None
+                account = self._insert_account(
+                    db, str(row["email"]), password_hash, now
+                )
+                db.execute(
+                    "INSERT INTO verified_account_emails(account_id,verified_at) VALUES(?,?)",
+                    (account.id, now),
+                )
+                db.execute(
+                    "DELETE FROM account_email_challenges WHERE digest=?", (digest,)
+                )
+                return account
+        except (AccountUnavailable, sqlite3.IntegrityError):
+            return None
+
+    def reset_verified_password(
+        self, code: str, password_hash: str, now: int
+    ) -> str | None:
+        """Atomically consume the proof, change the hash and revoke sessions."""
+        digest = session_digest(code)
+        if digest is None:
+            return None
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT account_id,email FROM account_email_challenges "
+                "WHERE digest=? AND purpose='reset' AND expires_at>?",
+                (digest, now),
+            ).fetchone()
+            if row is None:
+                return None
+            try:
+                account = _find(db, str(row["account_id"]))
+            except AccountMissing:
+                return None
+            verified = db.execute(
+                "SELECT 1 FROM verified_account_emails WHERE account_id=?",
+                (account.id,),
+            ).fetchone()
+            if (
+                not verified
+                or account.status != "active"
+                or account.role != "user"
+                or account.email != str(row["email"])
+            ):
+                return None
+            db.execute(
+                "UPDATE accounts SET password_hash=? WHERE id=?",
+                (password_hash, account.id),
+            )
+            db.execute("DELETE FROM account_sessions WHERE account_id=?", (account.id,))
+            db.execute(
+                "DELETE FROM account_email_challenges WHERE account_id=?", (account.id,)
+            )
+            return account.email
 
     def credentials(self, email: str) -> Credential | None:
         with self._connect() as db:
@@ -202,7 +362,14 @@ class SQLiteAccountStore:
             ).fetchone()
         return Credential(_account(row), str(row["password_hash"])) if row else None
 
-    def start_session(self, account_id: str, previous: str | None, now: int) -> str:
+    def start_session(
+        self,
+        account_id: str,
+        previous: str | None,
+        now: int,
+        *,
+        expected_password_hash: str | None = None,
+    ) -> str:
         # Separate high-entropy credentials from the stored digest.
         token = token_urlsafe(32)
         digest = sha256(token.encode("ascii")).hexdigest()
@@ -216,6 +383,14 @@ class SQLiteAccountStore:
                 raise AccountUnavailable() from None
             if account.status != "active":
                 raise AccountUnavailable()
+            if expected_password_hash is not None:
+                # A reset can race with scrypt verification outside this transaction.
+                # Never start a new session using an already replaced credential.
+                row = db.execute(
+                    "SELECT password_hash FROM accounts WHERE id=?", (account_id,)
+                ).fetchone()
+                if row is None or row["password_hash"] != expected_password_hash:
+                    raise AccountUnavailable()
             # Each account has at most one current session; rotate on login.
             db.execute(
                 "DELETE FROM account_sessions WHERE expires_at <= ? OR account_id = ? OR digest = ?",
@@ -287,6 +462,9 @@ class SQLiteAccountStore:
             _write_policy(db, account)
             if action in ("suspend", "revoke_sessions"):
                 db.execute("DELETE FROM account_sessions WHERE account_id=?", (target,))
+                db.execute(
+                    "DELETE FROM account_email_challenges WHERE account_id=?", (target,)
+                )
             _record(db, actor, target, action, now, details)
             return account
 
@@ -322,6 +500,9 @@ class SQLiteAccountStore:
             account = replace(account, role=role)
             _write_policy(db, account)
             db.execute("DELETE FROM account_sessions WHERE account_id=?", (target,))
+            db.execute(
+                "DELETE FROM account_email_challenges WHERE account_id=?", (target,)
+            )
             _record(db, "local-operator", target, "set_role", now, {"role": role})
             return account
 
@@ -338,6 +519,9 @@ class SQLiteAccountStore:
             if account.status != "deleting":
                 _write_policy(db, replace(account, status="deleting"))
                 db.execute("DELETE FROM account_sessions WHERE account_id=?", (target,))
+                db.execute(
+                    "DELETE FROM account_email_challenges WHERE account_id=?", (target,)
+                )
                 _record(db, "local-operator", target, "delete_started", now)
 
     def finish_deletion(self, target: str, now: int) -> None:

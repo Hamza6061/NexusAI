@@ -46,6 +46,10 @@ ACCOUNT_ROUTES = {
     ("POST", "/api/v1/accounts/login"),
     ("POST", "/api/v1/accounts/register"),
     ("POST", "/api/v1/accounts/logout"),
+    ("POST", "/api/v1/accounts/email/register/request"),
+    ("POST", "/api/v1/accounts/email/register/complete"),
+    ("POST", "/api/v1/accounts/email/reset/request"),
+    ("POST", "/api/v1/accounts/email/reset/complete"),
     ("GET", "/health"),
 }
 # Only static, non-personalised preview assets bypass the account session.
