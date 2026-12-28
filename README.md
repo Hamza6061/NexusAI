@@ -66,7 +66,9 @@ No public registration or live delivery provider is enabled.
 
 The private Nexumetria workspace offers distinct Assistant, Knowledge library
 and Account usage views, searchable conversations and document-scoped chat
-navigation. See the [workspace experience](docs/architecture/workspace-experience.md)
+navigation. Completed replies can be exported locally as PDF, Word, Excel, PowerPoint,
+RTF, CSV, plain text and Outlook-compatible email files using download controls
+or an exact follow-up request. See the [workspace experience](docs/architecture/workspace-experience.md)
 for the interaction and privacy boundaries.
 
 ## Administration experience

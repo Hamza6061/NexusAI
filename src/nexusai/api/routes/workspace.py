@@ -84,6 +84,33 @@ def markdown_script() -> FileResponse:
     )
 
 
+@router.get("/answer-content.js")
+def answer_content_script() -> FileResponse:
+    return FileResponse(
+        WEB_DIRECTORY / "answer-content.js",
+        media_type="application/javascript",
+        headers=WORKSPACE_HEADERS,
+    )
+
+
+@router.get("/answer-office.js")
+def answer_office_script() -> FileResponse:
+    return FileResponse(
+        WEB_DIRECTORY / "answer-office.js",
+        media_type="application/javascript",
+        headers=WORKSPACE_HEADERS,
+    )
+
+
+@router.get("/answer-pdf.js")
+def answer_pdf_script() -> FileResponse:
+    return FileResponse(
+        WEB_DIRECTORY / "answer-pdf.js",
+        media_type="application/javascript",
+        headers=WORKSPACE_HEADERS,
+    )
+
+
 @router.get("/chat-stream.js")
 def chat_stream_script() -> FileResponse:
     return FileResponse(

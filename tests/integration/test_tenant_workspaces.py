@@ -117,6 +117,9 @@ def test_owner_alone_has_no_workspace_access(tmp_path):
             "/api/v1/conversations",
             "/api/v1/chat/capabilities",
             "/workspace.js",
+            "/answer-content.js",
+            "/answer-pdf.js",
+            "/answer-office.js",
         ):
             assert client.get(path).status_code == 401
         for path in (
@@ -144,6 +147,16 @@ def test_account_memory_research_and_session_isolation(tmp_path):
         assert aid != bid
         assert a.get("/", follow_redirects=False).status_code == 200
         assert a.get("/workspace-session.js").status_code == 200
+        for path, identifier in (
+            ("/answer-content.js", "NexusAnswerContent"),
+            ("/answer-pdf.js", "NexusAnswerPDF"),
+            ("/answer-office.js", "NexusAnswerOffice"),
+        ):
+            script = a.get(path)
+            assert script.status_code == 200
+            assert script.headers["cache-control"] == "no-store"
+            assert script.headers["content-type"].startswith("application/javascript")
+            assert identifier in script.text
 
         # A client-supplied capability no longer selects storage.
         forged = str(uuid4())

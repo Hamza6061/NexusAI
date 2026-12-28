@@ -11,6 +11,8 @@ const web = path.join(__dirname, "../../src/nexusai/api/web");
 const source = fs.readFileSync(path.join(web, "workspace.js"), "utf8");
 const markup = fs.readFileSync(path.join(web, "index.html"), "utf8");
 const {createClient} = require(path.join(web, "workspace-session.js"));
+const pdf = require(path.join(web, "answer-pdf.js"));
+const office = require(path.join(web, "answer-office.js"));
 const account = "a".repeat(32);
 const docId = "59364f8d-bca0-4caa-bc14-219a8d852c43";
 const documents = {documents: [{
@@ -28,9 +30,15 @@ const usage = {
         tokens_per_day: 100000, tokens_per_month: 1000000, account_budget_microusd: 8000000}
 };
 
-function harness({compact = false, isolated = true} = {}) {
+function harness({compact = false, isolated = true, officeAvailable = true} = {}) {
     const nodes = new Map();
     const requests = [];
+    const downloads = [];
+    const revoked = [];
+    const exported = [];
+    let pendingContext = null;
+    let pdfError = false;
+    let chatAnswer = "Synthetic answer";
     let activeElement;
     let responseDocuments = documents;
     let responseUsage = usage;
@@ -75,7 +83,11 @@ function harness({compact = false, isolated = true} = {}) {
         removeAttribute(key) { this.attributes.delete(key); }
         getAttribute(key) { return this.attributes.get(key); }
         focus() { activeElement = this; }
-        click() { return this.onclick?.(); }
+        click() {
+            if (this.tag === "a" && this.download) downloads.push({href: this.href, name: this.download});
+            return this.onclick?.();
+        }
+        remove() {}
         contains(node) { return this === node || this.children.some(child => child.contains(node)); }
         querySelector(query) {
             const match = query.match(/option\[value="([^"]+)"\]/);
@@ -112,7 +124,10 @@ function harness({compact = false, isolated = true} = {}) {
             ok: status >= 200 && status < 300, status, headers: new Headers(),
             json: async () => data
         });
-        if (url === "/api/v1/workspace/context") return reply({isolated, account_id: isolated ? currentId : null});
+        if (url === "/api/v1/workspace/context") {
+            if (pendingContext) await pendingContext;
+            return reply({isolated, account_id: isolated ? currentId : null});
+        }
         if (isolated) assert.equal(options.headers.get("X-NexusAI-Workspace"), account);
         if (url === "/api/v1/admin/context") return reply({}, 403);
         if (url === "/health") return reply({status: "ok"});
@@ -136,7 +151,8 @@ function harness({compact = false, isolated = true} = {}) {
             return reply({id: "saved-id"});
         }
         if (url.startsWith("/api/v1/conversations/") && options.method === "DELETE") return reply({deleted: true});
-        if (url === "/api/v1/chat") return reply({answer: "Synthetic answer"});
+        if (url === "/api/v1/chat") return chatAnswer === null
+            ? reply({message: "Model unavailable"}, 503) : reply({answer: chatAnswer});
         throw new Error("Unexpected API path " + url);
     };
     const doc = {
@@ -152,13 +168,31 @@ function harness({compact = false, isolated = true} = {}) {
             return context;
         }},
         NexusMarkdown: {render(target, value) { target.textContent = value; }},
-        crypto: {randomUUID}, localStorage, Option, URLSearchParams, URL, Headers,
-        setInterval() {}, requestAnimationFrame() { return 1; }, cancelAnimationFrame() {},
+        NexusAnswerPDF: {...pdf, create(title, message) {
+            if (pdfError) throw new Error("Export size limit");
+            exported.push({title, message});
+            return new Blob(["%PDF-test"], {type: "application/pdf"});
+        }},
+        NexusAnswerOffice: officeAvailable ? {...office, create(format, title, message) {
+            if (pdfError) throw new Error("Export size limit");
+            exported.push({format, title, message});
+            return new Blob(["office-test"], {type: "application/octet-stream"});
+        }} : undefined,
+        crypto: {randomUUID}, localStorage, Option, URLSearchParams,
+        URL: class extends URL {
+            static createObjectURL() { return "blob:local-" + exported.length; }
+            static revokeObjectURL(value) { revoked.push(value); }
+        }, Headers,
+        setTimeout() {}, setInterval() {}, requestAnimationFrame() { return 1; }, cancelAnimationFrame() {},
         prompt: () => promptValue, confirm: () => true,
         console
     });
     return {
-        get, requests, events, body, get activeElement() { return activeElement; },
+        get, requests, events, body, downloads, exported, revoked,
+        deferContext(value) { pendingContext = value; },
+        failPdf() { pdfError = true; },
+        answer(value) { chatAnswer = value; },
+        get activeElement() { return activeElement; },
         ready: new Promise(resolve => setImmediate(resolve)),
         docs(value) { responseDocuments = value; },
         usage(value) { responseUsage = value; },
@@ -395,4 +429,208 @@ test("deleting saved conversation leaves other navigation and documents intact",
     assert.equal(app.get("library-view").hidden, false);
     assert.equal(app.get("document-list").children.length, 1);
     assert.match(app.get("conversation-status").textContent, /deleted/);
+});
+
+function pdfButtons(app) {
+    return app.get("messages").children.flatMap(article =>
+        article.children.flatMap(child =>
+            child.children.filter(button => button.textContent === "Download PDF")));
+}
+
+test("completed answers offer a PDF button and export never invokes inference", async () => {
+    const app = harness();
+    await app.ready;
+    app.get("question").value = "Explain machine learning.";
+    await app.submit();
+    const before = app.requests.length;
+    assert.equal(pdfButtons(app).length, 1);
+    await pdfButtons(app)[0].click();
+    assert.equal(app.exported.length, 1);
+    assert.equal(app.exported[0].message.text, "Synthetic answer");
+    assert.equal(app.downloads.length, 1);
+    assert.match(app.downloads[0].name, /^Nexumetria-.*\.pdf$/);
+    assert.deepEqual(app.requests.slice(before).map(x => x.url), ["/api/v1/workspace/context"]);
+    assert.match(app.get("export-status").textContent, /PDF prepared/);
+    app.invalidate();
+    assert.equal(app.get("export-status").textContent, "");
+    assert.deepEqual(app.revoked, ["blob:local-1"]);
+});
+
+test("PDF follow-up performs a local export, not a chat or quota-consuming request", async () => {
+    const app = harness();
+    await app.ready;
+    app.get("question").value = "Explain machine learning.";
+    await app.submit();
+    const before = app.requests.length;
+    app.get("question").value = "Convert to PDF";
+    await app.submit();
+    assert.equal(app.downloads.length, 1);
+    assert.equal(app.get("question").value, "");
+    assert.deepEqual(app.requests.slice(before).map(x => x.url), ["/api/v1/workspace/context"]);
+    assert.equal(app.get("messages").children.length, 2);
+    app.get("question").value = "How can I convert an image to PDF?";
+    await app.submit();
+    assert.equal(app.requests.filter(x => x.url === "/api/v1/chat").length, 2);
+});
+
+test("export command without a completed answer does not send a model request", async () => {
+    const app = harness();
+    await app.ready;
+    app.get("question").value = "Convert to PDF";
+    await app.submit();
+    assert.match(app.get("export-status").textContent, /no completed answer/);
+    assert.equal(app.downloads.length, 0);
+    assert.equal(app.requests.filter(x => x.url === "/api/v1/chat").length, 0);
+    app.answer(null);
+    app.get("question").value = "Failed question";
+    await app.submit();
+    assert.equal(pdfButtons(app).length, 0);
+    app.get("question").value = "Convert to PDF";
+    await app.submit();
+    assert.equal(app.downloads.length, 0);
+    assert.equal(app.requests.filter(x => x.url === "/api/v1/chat").length, 1);
+});
+
+test("session invalidation and view changes suppress pending PDF downloads", async () => {
+    for (const change of ["identity", "view"]) {
+        const app = harness();
+        await app.ready;
+        app.get("question").value = "Explain machine learning.";
+        await app.submit();
+        let release;
+        app.deferContext(new Promise(resolve => { release = resolve; }));
+        const exporting = pdfButtons(app)[0].click();
+        if (change === "identity") app.invalidate();
+        else {
+            app.get("nav-library").click();
+            app.get("nav-chat").click();
+        }
+        release();
+        await exporting;
+        assert.equal(app.downloads.length, 0);
+        assert.equal(app.exported.length, 0);
+        assert.equal(app.get("export-status").textContent, "");
+    }
+});
+
+test("failed local PDF generation reports failure without a download or model fallback", async () => {
+    const app = harness();
+    await app.ready;
+    app.get("question").value = "Explain machine learning.";
+    await app.submit();
+    app.failPdf();
+    app.get("question").value = "Convert to PDF";
+    await app.submit();
+    assert.equal(app.downloads.length, 0);
+    assert.match(app.get("export-status").textContent, /PDF export unavailable/);
+    assert.equal(app.requests.filter(x => x.url === "/api/v1/chat").length, 1);
+    assert.equal(app.get("question").value, "Convert to PDF");
+});
+
+function officeControls(app) {
+    return app.get("messages").children.flatMap(article => article.children.flatMap(actions =>
+        actions.children.filter(group => group.children.some(child => child.tag === "select" &&
+            child.getAttribute("aria-label") === "Answer export format"))));
+}
+
+test("completed replies expose accessible format selection and download only the chosen answer", async () => {
+    const app = harness();
+    await app.ready;
+    app.get("question").value = "First question";
+    app.answer("First answer");
+    await app.submit();
+    app.get("question").value = "Second question";
+    app.answer("Second answer");
+    await app.submit();
+    const groups = officeControls(app);
+    assert.equal(groups.length, 2);
+    const [select, button] = groups[0].children;
+    assert.equal(button.disabled, true);
+    assert.deepEqual(select.children.map(o => o.value), ["","docx","xlsx","pptx","rtf","csv","txt","eml"]);
+    select.value = "xlsx";
+    select.onchange();
+    assert.equal(button.disabled, false);
+    const before = app.requests.length;
+    await button.click();
+    assert.equal(app.exported[0].format, "xlsx");
+    assert.equal(app.exported[0].message.text, "First answer");
+    assert.match(app.downloads[0].name, /\.xlsx$/);
+    assert.equal(button.disabled, false);
+    assert.deepEqual(app.requests.slice(before).map(x=>x.url),["/api/v1/workspace/context"]);
+});
+
+test("explicit Office and interchange commands bypass inference and preserve conversation", async () => {
+    const app = harness();
+    await app.ready;
+    app.get("question").value = "Explain machine learning";
+    await app.submit();
+    for (const [command, format] of [
+        ["Convert to Microsoft Word document", "docx"],
+        ["Export this into Excel", "xlsx"],
+        ["Make it a PowerPoint presentation.", "pptx"],
+        ["Save as RTF", "rtf"],
+        ["Download CSV", "csv"],
+        ["Convert to plain text", "txt"],
+        ["Export to Outlook email", "eml"],
+        ["Convert to .doc", "docx"],
+        ["Please download as .xlsx file please!", "xlsx"]
+    ]) {
+        const before = app.requests.length;
+        app.get("question").value = command;
+        await app.submit();
+        assert.equal(app.exported.at(-1).format, format, command);
+        assert.ok(app.downloads.at(-1).name.endsWith("."+format), command);
+        assert.equal(app.get("question").value, "");
+        assert.deepEqual(app.requests.slice(before).map(x=>x.url),["/api/v1/workspace/context"]);
+    }
+    assert.equal(app.get("messages").children.length, 2);
+    assert.equal(app.requests.filter(x=>x.url==="/api/v1/chat").length,1);
+    app.get("question").value = "How can I convert a PDF to Microsoft Word?";
+    await app.submit();
+    assert.equal(app.requests.filter(x=>x.url==="/api/v1/chat").length,2);
+});
+
+test("failed or unavailable Office writer leaves the command draft and never calls the model", async () => {
+    for (const available of [true,false]) {
+        const app = harness({officeAvailable:available});
+        await app.ready;
+        app.get("question").value = "Explain machine learning";
+        await app.submit();
+        app.failPdf();
+        app.get("question").value = "Convert to Word";
+        await app.submit();
+        assert.equal(app.downloads.length,0);
+        assert.equal(app.get("question").value,"Convert to Word");
+        assert.match(app.get("export-status").textContent,/Word \(\.docx\) export unavailable/);
+        assert.equal(app.requests.filter(x=>x.url==="/api/v1/chat").length,1);
+    }
+});
+
+test("Office export commands fail closed without a complete answer or on account change", async () => {
+    const app = harness();
+    await app.ready;
+    app.get("question").value = "Convert to Excel";
+    await app.submit();
+    assert.equal(app.requests.filter(x=>x.url==="/api/v1/chat").length,0);
+    assert.equal(officeControls(app).length,0);
+    app.answer(null);
+    app.get("question").value = "Failed question";
+    await app.submit();
+    assert.equal(officeControls(app).length,0);
+    app.get("question").value = "Convert to PowerPoint";
+    await app.submit();
+    assert.equal(app.downloads.length,0);
+    app.answer("Verified response");
+    app.get("question").value = "Another question";
+    await app.submit();
+    let release;
+    app.deferContext(new Promise(resolve => {release = resolve;}));
+    app.get("question").value = "Convert to Word";
+    const pending = app.submit();
+    app.invalidate();
+    release();
+    await pending;
+    assert.equal(app.downloads.length,0);
+    assert.equal(app.exported.length,0);
+    assert.equal(app.get("export-status").textContent,"");
 });

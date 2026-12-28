@@ -7,6 +7,9 @@ const researchKey = "nexusai-studio-research-owner-v1";
 let chats = [];
 let active = null;
 let busy = false;
+let exportingAnswer = false;
+let exportRevision = 0;
+const exportURLs = new Set();
 let cloudStreaming = false;
 let agentMemoryAvailable = false;
 let liveController = null;
@@ -59,6 +62,10 @@ const workspace = NexusWorkspace.createClient({
         $("account-link").hidden = true;
         $("admin-link").hidden = true;
         $("notice").textContent = "";
+        exportRevision++;
+        $("export-status").textContent = "";
+        for (const url of exportURLs) URL.revokeObjectURL(url);
+        exportURLs.clear();
         clearImage();
     }
 });
@@ -105,6 +112,10 @@ function closeWorkspaceNavigation() {
 
 function setView(view, focus = true) {
     if (workspace.closed || !Object.hasOwn(views, view)) return;
+    if (activeView !== view) {
+        exportRevision++;
+        $("export-status").textContent = "";
+    }
     activeView = view;
     for (const [name, config] of Object.entries(views)) {
         $("nav-" + name).removeAttribute("aria-current");
@@ -360,6 +371,8 @@ function newChat() {
     };
     chats.unshift(chat);
     active = chat.id;
+    exportRevision++;
+    $("export-status").textContent = "";
     $("history-filter").value = "";
     $("conversation-status").textContent = "";
     setView("chat", false);
@@ -395,6 +408,8 @@ function history() {
             $("agent-memory").checked = false;
             updateNotice();
             active = chat.id;
+            exportRevision++;
+            $("export-status").textContent = "";
             setView("chat", false);
             render();
             $("question").focus();
@@ -611,6 +626,88 @@ function sourceCard(source) {
     return card;
 }
 
+// Explicit conversion verbs plus a closed format vocabulary; general questions
+// about Office software or conversions continue to the normal conversation path.
+const EXPORT_FORMATS = Object.freeze({
+    pdf: "PDF", docx: "Word (.docx)", xlsx: "Excel (.xlsx)", pptx: "PowerPoint (.pptx)",
+    rtf: "Rich text (.rtf)", csv: "CSV (.csv)", txt: "Plain text (.txt)", eml: "Email (.eml)"
+});
+function answerExportFormat(value) {
+    if (typeof value !== "string") return null;
+    const request = value.trim().replace(/^please\s+/iu, "")
+        .replace(/[.!?]+$/u, "").replace(/\s+please$/iu, "").replace(/\s+/gu, " ").toLowerCase();
+    const match = /^(?:convert|export|save|download)(?: (?:this|that|it|(?:the )?(?:last|previous) (?:answer|response)|(?:this|the) (?:answer|response)))? (?:to|as|in|into) (?:an? )?(.+)$/u.exec(request) ||
+        /^(?:download (?:the )?|make (?:it|this|that) an? )(.+)$/u.exec(request);
+    if (!match) return null;
+    const type = match[1].replace(/^(?:microsoft|ms) /u, "").replace(/^\./u, "").replace(/ file$/u, "");
+    if (/^pdf(?: document)?$/u.test(type)) return "pdf";
+    if (/^(?:word(?: (?:doc|docx|document))?|docx?|wordprocessing document)$/u.test(type)) return "docx";
+    if (/^(?:excel(?: (?:xlsx?|spreadsheet|workbook))?|xlsx?|spreadsheet|workbook)$/u.test(type)) return "xlsx";
+    if (/^(?:power ?point(?: (?:pptx?|presentation|slides))?|pptx?|presentation|slides)$/u.test(type)) return "pptx";
+    if (/^(?:rtf|rich text(?: document)?)$/u.test(type)) return "rtf";
+    if (/^(?:csv|comma[- ]separated values)$/u.test(type)) return "csv";
+    if (/^(?:txt|(?:plain )?text(?: document)?)$/u.test(type)) return "txt";
+    if (/^(?:eml|outlook(?: (?:email|message))?|email(?: message)?)$/u.test(type)) return "eml";
+    return null;
+}
+
+function completedAnswer(message) {
+    return message?.role === "assistant" && !message.incomplete &&
+        typeof message.text === "string" && Boolean(message.text.trim());
+}
+
+async function exportAnswer(chat, message, format = "pdf") {
+    if (!Object.hasOwn(EXPORT_FORMATS, format) || workspace.closed || busy || exportingAnswer || activeView !== "chat" ||
+        document.body.classList.contains("initializing") ||
+        !chat || chat !== current() || !chat.messages.includes(message)) return false;
+    const status = $("export-status");
+    if (!completedAnswer(message)) {
+        status.textContent = "Choose a completed answer to export.";
+        return false;
+    }
+    const revision = exportRevision;
+    const stillCurrent = () => revision === exportRevision && !workspace.closed && !busy && activeView === "chat" &&
+        chat === current() && chat.messages.includes(message);
+    exportingAnswer = true;
+    const label = EXPORT_FORMATS[format];
+    status.textContent = "Preparing your " + label + " file…";
+    try {
+        // Do not release a stale tab's previously rendered answer after session loss.
+        await workspace.verify();
+        if (!stillCurrent()) return false;
+        if (format === "pdf" ? typeof NexusAnswerPDF === "undefined" : typeof NexusAnswerOffice === "undefined") {
+            throw new Error("Reload the workspace to enable file export.");
+        }
+        const blob = format === "pdf" ? NexusAnswerPDF.create(chat.title, message, NexusMarkdown)
+            : NexusAnswerOffice.create(format, chat.title, message, NexusMarkdown);
+        if (!stillCurrent()) return false;
+        const url = URL.createObjectURL(blob);
+        exportURLs.add(url);
+        const link = element("a");
+        try {
+            link.href = url;
+            link.download = format === "pdf" ? NexusAnswerPDF.filename(chat.title) : NexusAnswerOffice.filename(chat.title, format);
+            document.body.append(link);
+            link.click();
+            status.textContent = label + " prepared. Check your browser’s downloads.";
+        } finally {
+            link.remove();
+            setTimeout(() => {
+                if (exportURLs.delete(url)) URL.revokeObjectURL(url);
+            }, 30000);
+        }
+        return true;
+    } catch (error) {
+        if (stillCurrent()) {
+            status.textContent = label + " export unavailable. " +
+                (typeof error?.message === "string" ? error.message : "Please retry.");
+        }
+        return false;
+    } finally {
+        exportingAnswer = false;
+    }
+}
+
 function renderMessage(message) {
     const node = element("article", undefined, message.role);
 
@@ -702,7 +799,50 @@ function renderMessage(message) {
             copy.textContent = "Copy unavailable";
         }
     };
-    node.append(copy);
+    const actions = element("div", undefined, "answer-actions");
+    copy.type = "button";
+    actions.append(copy);
+    if (completedAnswer(message)) {
+        const pdf = element("button", "Download PDF");
+        pdf.type = "button";
+        const chat = current();
+        pdf.onclick = async () => {
+            if (busy || exportingAnswer || workspace.closed) return;
+            pdf.disabled = true;
+            try { await exportAnswer(chat, message); }
+            finally { if (!workspace.closed) pdf.disabled = false; }
+        };
+        actions.append(pdf);
+        const group = element("div", undefined, "answer-export-form");
+        const formats = element("select");
+        formats.setAttribute("aria-label", "Answer export format");
+        formats.append(new Option("Other formats…", ""));
+        for (const [format, label] of Object.entries(EXPORT_FORMATS)) {
+            if (format !== "pdf") formats.append(new Option(label, format));
+        }
+        formats.value = "";
+        const download = element("button", "Download");
+        download.type = "button";
+        download.setAttribute("aria-label", "Download selected answer format");
+        download.disabled = true;
+        const update = () => { download.disabled = !formats.value || workspace.closed; };
+        formats.onchange = update;
+        download.onclick = async () => {
+            const format = formats.value;
+            if (!format || busy || exportingAnswer || workspace.closed) return;
+            download.disabled = formats.disabled = true;
+            try { await exportAnswer(chat, message, format); }
+            finally {
+                if (!workspace.closed) {
+                    formats.disabled = false;
+                    update();
+                }
+            }
+        };
+        group.append(formats, download);
+        actions.append(group);
+    }
+    node.append(actions);
     return node;
 }
 
@@ -914,9 +1054,24 @@ function updateNotice() {
 $("chat-form").onsubmit = async event => {
     event.preventDefault();
     const question = $("question").value.trim();
-    if (!question || busy || workspace.closed || !current()) return;
+    if (!question || busy || exportingAnswer || workspace.closed || !current() ||
+        document.body.classList.contains("initializing")) return;
 
     const chat = current();
+    // Exact, local export commands never enter the model/tool/usage path.
+    const format = answerExportFormat(question);
+    if (format) {
+        const latest = [...chat.messages].reverse().find(message => message.role === "assistant");
+        if (pendingImage) {
+            $("export-status").textContent = "Remove the attached image before exporting an answer.";
+        } else if (!completedAnswer(latest)) {
+            $("export-status").textContent = "There is no completed answer to export. Ask a question first.";
+        } else if (await exportAnswer(chat, latest, format)) {
+            if (current() === chat && $("question").value.trim() === question) $("question").value = "";
+        }
+        return;
+    }
+    $("export-status").textContent = "";
     const mode = $("mode").value;
     if (["documents", "combined", "smart"].includes(mode) && scopeNeedsReview) {
         $("notice").textContent = "Choose a document scope before sending.";
@@ -1244,6 +1399,8 @@ $("delete-chat").onclick = async () => {
         updateNotice();
         chats = chats.filter(candidate => candidate.id !== chat.id);
         active = chats[0]?.id || null;
+        exportRevision++;
+        $("export-status").textContent = "";
         $("history-filter").value = "";
         $("conversation-status").textContent = "Conversation deleted.";
         save();
@@ -1272,6 +1429,8 @@ $("clear").onclick = async () => {
         }
         chats = [];
         active = null;
+        exportRevision++;
+        $("export-status").textContent = "";
         $("settings-status").textContent = "Conversation history cleared.";
     } catch {
         if (!workspace.closed) $("settings-status").textContent = "Unable to clear conversation history.";
