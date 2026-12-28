@@ -52,3 +52,12 @@ proof and password recovery for verified ordinary accounts. It is disabled by
 default and requires explicit delivery adapter injection. See
 [account email lifecycle](docs/architecture/account-email-lifecycle.md)
 for the offline tests, migration boundaries and remaining rollout work.
+
+
+## Private registration controls
+
+The owner-gated pilot supports owner, closed and invitation-only enrollment.
+Invitations require the opt-in email lifecycle and active private
+administration. See [registration controls](docs/architecture/registration-controls.md)
+for mode boundaries, one-time invitation proofs and operator API contracts.
+No public registration or live delivery provider is enabled.

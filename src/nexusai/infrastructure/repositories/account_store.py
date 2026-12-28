@@ -22,6 +22,8 @@ MAX_ACCOUNTS: Final = 100
 EMAIL_CODE_SECONDS: Final = 15 * 60
 EMAIL_RESEND_SECONDS: Final = 90
 MAX_EMAIL_CHALLENGES: Final = 500
+INVITATION_SECONDS: Final = 7 * 24 * 60 * 60
+MAX_INVITATIONS: Final = 100
 _TOKEN_PATTERN: Final = re.compile(r"[A-Za-z0-9_-]{43}")
 
 
@@ -33,6 +35,14 @@ class Account:
     role: Literal["user", "admin"] = "user"
     status: Literal["active", "suspended", "deleting"] = "active"
     quotas: AccountQuotas = field(default_factory=AccountQuotas)
+
+
+@dataclass(frozen=True, slots=True)
+class Invitation:
+    id: str
+    email: str
+    created_at: int
+    expires_at: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,6 +185,18 @@ class SQLiteAccountStore:
                 );
                 CREATE INDEX IF NOT EXISTS account_email_challenges_owner
                     ON account_email_challenges(account_id);
+                CREATE TABLE IF NOT EXISTS account_invitations (
+                    id TEXT PRIMARY KEY,
+                    email TEXT NOT NULL UNIQUE,
+                    digest TEXT NOT NULL UNIQUE,
+                    created_at INTEGER NOT NULL,
+                    expires_at INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS account_invitation_proofs (
+                    challenge_digest TEXT PRIMARY KEY REFERENCES
+                        account_email_challenges(digest) ON DELETE CASCADE,
+                    invitation_id TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS administration_audit (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     actor_id TEXT NOT NULL,
@@ -217,8 +239,85 @@ class SQLiteAccountStore:
         except sqlite3.IntegrityError:
             raise AccountUnavailable() from None
 
+    @staticmethod
+    def _require_invitation_admin(db: sqlite3.Connection, actor: str) -> None:
+        operator = _find(db, actor)
+        if operator.role != "admin" or operator.status != "active":
+            raise AdministrationConflict()
+
+    def issue_invitation(
+        self, actor: str, email: str, now: int
+    ) -> tuple[Invitation, str]:
+        """Return a single-use secret once, to an active administrator."""
+        token = token_urlsafe(32)
+        invitation = Invitation(uuid4().hex, email, now, now + INVITATION_SECONDS)
+        digest = sha256(token.encode("ascii")).hexdigest()
+        try:
+            with self._connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                self._require_invitation_admin(db, actor)
+                db.execute(
+                    "DELETE FROM account_invitations WHERE expires_at<=?", (now,)
+                )
+                if db.execute(
+                    "SELECT 1 FROM accounts WHERE email=?", (email,)
+                ).fetchone():
+                    raise AdministrationConflict()
+                count = db.execute(
+                    "SELECT COUNT(*) FROM account_invitations"
+                ).fetchone()[0]
+                if count >= MAX_INVITATIONS:
+                    raise AdministrationConflict()
+                db.execute(
+                    "INSERT INTO account_invitations(id,email,digest,created_at,expires_at) "
+                    "VALUES(?,?,?,?,?)",
+                    (invitation.id, email, digest, now, invitation.expires_at),
+                )
+                _record(db, actor, invitation.id, "issue_invitation", now)
+        except sqlite3.IntegrityError:
+            raise AdministrationConflict() from None
+        return invitation, token
+
+    def list_invitations(self, actor: str, now: int) -> list[Invitation]:
+        with self._connect() as db:
+            db.execute("BEGIN")
+            self._require_invitation_admin(db, actor)
+            rows = db.execute(
+                "SELECT id,email,created_at,expires_at FROM account_invitations "
+                "WHERE expires_at>? ORDER BY created_at,id",
+                (now,),
+            ).fetchall()
+            return [
+                Invitation(
+                    str(row["id"]),
+                    str(row["email"]),
+                    int(row["created_at"]),
+                    int(row["expires_at"]),
+                )
+                for row in rows
+            ]
+
+    def revoke_invitation(self, actor: str, identifier: str, now: int) -> None:
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._require_invitation_admin(db, actor)
+            deleted = db.execute(
+                "DELETE FROM account_invitations WHERE id=?", (identifier,)
+            )
+            if deleted.rowcount != 1:
+                raise AccountMissing()
+            # Retain the proof binding until its challenge expires. A missing
+            # invitation makes that proof unusable, even after a mode change.
+            _record(db, actor, identifier, "revoke_invitation", now)
+
     def issue_email_code(
-        self, email: str, purpose: EmailPurpose, now: int
+        self,
+        email: str,
+        purpose: EmailPurpose,
+        now: int,
+        *,
+        invitation: str | None = None,
+        invite_required: bool = False,
     ) -> str | None:
         """Issue a bounded, expiring challenge only for an eligible mailbox.
 
@@ -234,7 +333,17 @@ class SQLiteAccountStore:
             )
             row = db.execute(ACCOUNT_SELECT + "WHERE a.email=?", (email,)).fetchone()
             account_id: str | None = None
+            invitation_id: str | None = None
             if purpose == "register":
+                if invite_required or invitation is not None:
+                    proof = db.execute(
+                        "SELECT id FROM account_invitations "
+                        "WHERE digest=? AND email=? AND expires_at>?",
+                        (session_digest(invitation), email, now),
+                    ).fetchone()
+                    if proof is None:
+                        return None
+                    invitation_id = str(proof["id"])
                 if row is not None:
                     return None
                 count = db.execute("SELECT COUNT(*) FROM accounts").fetchone()[0]
@@ -265,21 +374,29 @@ class SQLiteAccountStore:
             ).fetchone()[0]
             if existing is None and count >= MAX_EMAIL_CHALLENGES:
                 return None
+            # Rotation removes the old proof binding through its foreign key.
+            db.execute(
+                "DELETE FROM account_email_challenges WHERE email=? AND purpose=?",
+                (email, purpose),
+            )
             db.execute(
                 """
                 INSERT INTO account_email_challenges
                     (digest,email,purpose,account_id,issued_at,expires_at)
                 VALUES(?,?,?,?,?,?)
-                ON CONFLICT(email,purpose) DO UPDATE SET
-                    digest=excluded.digest,account_id=excluded.account_id,
-                    issued_at=excluded.issued_at,expires_at=excluded.expires_at
                 """,
                 (digest, email, purpose, account_id, now, now + EMAIL_CODE_SECONDS),
             )
+            if invitation_id is not None:
+                db.execute(
+                    "INSERT INTO account_invitation_proofs(challenge_digest,invitation_id) "
+                    "VALUES(?,?)",
+                    (digest, invitation_id),
+                )
         return token
 
     def register_verified(
-        self, code: str, password_hash: str, now: int
+        self, code: str, password_hash: str, now: int, *, invite_required: bool = False
     ) -> Account | None:
         """Atomically create the first account only after mailbox proof."""
         digest = session_digest(code)
@@ -289,15 +406,36 @@ class SQLiteAccountStore:
             with self._connect() as db:
                 db.execute("BEGIN IMMEDIATE")
                 row = db.execute(
-                    "SELECT email FROM account_email_challenges "
-                    "WHERE digest=? AND purpose='register' AND expires_at>?",
-                    (digest, now),
+                    "SELECT c.email,p.invitation_id,i.id AS valid_invitation "
+                    "FROM account_email_challenges c "
+                    "LEFT JOIN account_invitation_proofs p ON p.challenge_digest=c.digest "
+                    "LEFT JOIN account_invitations i ON i.id=p.invitation_id "
+                    "AND i.email=c.email AND i.expires_at>? "
+                    "WHERE c.digest=? AND c.purpose='register' AND c.expires_at>?",
+                    (now, digest, now),
                 ).fetchone()
                 if row is None:
+                    return None
+                if (invite_required or row["invitation_id"] is not None) and (
+                    row["valid_invitation"] is None
+                ):
                     return None
                 account = self._insert_account(
                     db, str(row["email"]), password_hash, now
                 )
+                if row["valid_invitation"] is not None:
+                    db.execute(
+                        "DELETE FROM account_invitations WHERE id=?",
+                        (row["valid_invitation"],),
+                    )
+                    _record(
+                        db,
+                        "invited-registration",
+                        account.id,
+                        "consume_invitation",
+                        now,
+                        {"invitation_id": str(row["valid_invitation"])},
+                    )
                 db.execute(
                     "INSERT INTO verified_account_emails(account_id,verified_at) VALUES(?,?)",
                     (account.id, now),

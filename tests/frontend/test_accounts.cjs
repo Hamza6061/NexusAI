@@ -13,7 +13,7 @@ const source = fs.readFileSync(
     path.join(__dirname, "../../src/nexusai/api/web/accounts.js"), "utf8"
 );
 
-function harness(responses, capability = {status: 200, data: {email_lifecycle_enabled: false}}) {
+function harness(responses, capability = {status: 200, data: {email_lifecycle_enabled: false, registration_mode: "owner"}}) {
     responses = [capability, ...responses];
     const elements = new Map();
     const calls = [];
@@ -280,7 +280,7 @@ test("unexpected successful login response never opens the signed-in state", asy
 });
 
 
-const enabled = {status: 200, data: {email_lifecycle_enabled: true}};
+const enabled = {status: 200, data: {email_lifecycle_enabled: true, registration_mode: "owner"}};
 const code = "A".repeat(43);
 const password = "synthetic password only";
 
@@ -512,4 +512,82 @@ test("restoring account history clears secrets and revalidates the page", async 
     assert.equal(app.reloads, 0);
     app.pageEvent("pageshow", true);
     assert.equal(app.reloads, 1);
+});
+
+
+test("closed registration keeps sign-in and recovery but blocks creation UI", async () => {
+    const app = harness([{status: 401}, {status: 200, data: {id: "a", email: "existing@example.com"}}],
+        {status: 200, data: {email_lifecycle_enabled: true, registration_mode: "closed"}});
+    await app.ready;
+    assert.equal(app.element("mode-switch").hidden, true);
+    assert.equal(app.element("registration-closed").hidden, false);
+    assert.equal(app.element("forgot-password").hidden, false);
+    await app.click("choose-register");
+    assert.equal(app.element("email-flow").hidden, true);
+    app.element("email").value = "existing@example.com";
+    app.element("password").value = password;
+    await app.submit();
+    assert.equal(app.calls[2].url, "/api/v1/accounts/login");
+    assert.equal(app.element("signed-in").hidden, false);
+});
+
+test("invitation registration sends the secret only in the request and wipes it", async () => {
+    const app = harness([{status: 401}, {status: 202}, {status: 202},
+        {status: 201, data: {id: "a", email: "pilot@example.com"}}],
+        {status: 200, data: {email_lifecycle_enabled: true, registration_mode: "invitation"}});
+    await app.ready;
+    await app.click("choose-register");
+    assert.equal(app.element("invitation-field").hidden, false);
+    assert.equal(app.element("invitation-code").required, true);
+    app.element("proof-email").value = "pilot@example.com";
+    await app.submit("email-request-form");
+    assert.equal(app.calls.length, 2);
+    const invite = "I".repeat(43);
+    app.element("invitation-code").value = invite;
+    await app.submit("email-request-form");
+    assert.deepEqual(JSON.parse(app.calls[2].options.body), {email: "pilot@example.com", invitation: invite});
+    assert.equal(app.element("invitation-code").value, "");
+    assert.equal(app.element("invitation-field").hidden, true);
+    await app.click("resend-code");
+    assert.equal(app.calls.length, 3);
+    assert.equal(app.element("invitation-field").hidden, false);
+    assert.equal(app.element("invitation-code").value, "");
+    app.element("invitation-code").value = invite;
+    await app.submit("email-request-form");
+    fillProof(app);
+    await app.submit("email-complete-form");
+    assert.deepEqual(JSON.parse(app.calls[4].options.body), {code, password});
+    assert.equal(app.element("signed-in").hidden, true);
+    assert.equal(app.element("invitation-code").value, "");
+    assert.equal(app.element("page-title").textContent, "Welcome back");
+});
+
+test("unknown or inconsistent registration policy fails closed", async () => {
+    for (const data of [
+        {email_lifecycle_enabled: true},
+        {email_lifecycle_enabled: true, registration_mode: "public"},
+        {email_lifecycle_enabled: false, registration_mode: "invitation"},
+    ]) {
+        const app = harness([], {status: 200, data});
+        await app.ready;
+        assert.equal(app.element("signed-out").hidden, true);
+        assert.equal(app.element("signed-in").hidden, true);
+        await app.click("choose-register");
+        assert.equal(app.calls.length, 1);
+    }
+});
+
+test("invitation input is masked, initially hidden and cleared on cancellation", async () => {
+    assert.match(html, /id="invitation-field" class="field" hidden/);
+    assert.match(html, /id="invitation-code" type="password" autocomplete="off"/);
+    const app = harness([{status: 401}], {status: 200, data: {
+        email_lifecycle_enabled: true, registration_mode: "invitation"
+    }});
+    await app.ready;
+    await app.click("choose-register");
+    app.element("invitation-code").value = "A".repeat(43);
+    await app.click("cancel-email-flow");
+    assert.equal(app.element("invitation-code").value, "");
+    assert.equal(app.element("invitation-field").hidden, true);
+    assert.equal(app.calls.length, 2);
 });

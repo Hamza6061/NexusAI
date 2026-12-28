@@ -5,6 +5,7 @@ let registering = false;
 let busy = false;
 let passwordVisible = false;
 let emailEnabled = false;
+let registrationMode = null;
 let emailPurpose = null;
 let requestedEmail = "";
 let proofPasswordVisible = false;
@@ -23,7 +24,7 @@ function setBusy(value) {
     for (const id of ["choose-login", "choose-register", "submit", "sign-out", "email", "password", "confirm-password", "toggle-password",
         "forgot-password", "proof-email", "request-code", "email-code", "proof-password",
         "proof-confirm", "toggle-proof-password", "complete-code", "resend-code",
-        "change-proof-email", "cancel-email-flow"]) {
+        "change-proof-email", "cancel-email-flow", "invitation-code"]) {
         $(id).disabled = value;
     }
 }
@@ -50,6 +51,7 @@ function setProofPasswordVisibility(value) {
 }
 
 function clearProofSecrets() {
+    $("invitation-code").value = "";
     $("email-code").value = "";
     $("proof-password").value = "";
     $("proof-confirm").value = "";
@@ -64,7 +66,9 @@ function closeEmailFlow() {
     $("email-flow").hidden = true;
     $("email-request-form").hidden = true;
     $("email-complete-form").hidden = true;
-    $("mode-switch").hidden = false;
+    $("mode-switch").hidden = registrationMode === "closed";
+    $("invitation-field").hidden = true;
+    $("invitation-code").required = false;
     $("account-form").hidden = false;
 }
 
@@ -81,6 +85,7 @@ function setMode(value) {
     $("page-description").textContent = value
         ? "Create an account for the private Nexumetria pilot."
         : "Sign in to continue to Nexumetria.";
+    $("registration-closed").hidden = registrationMode !== "closed";
     $("forgot-password").hidden = !emailEnabled || value;
     clearPasswords();
     status("");
@@ -135,10 +140,13 @@ async function initialise() {
         const capabilityResponse = await request("capabilities");
         if (capabilityResponse.status !== 200) throw new Error("Account capabilities unavailable");
         const capabilities = await capabilityResponse.json();
-        if (!capabilities || typeof capabilities.email_lifecycle_enabled !== "boolean") {
+        if (!capabilities || typeof capabilities.email_lifecycle_enabled !== "boolean" ||
+            !["owner", "closed", "invitation"].includes(capabilities.registration_mode) ||
+            (capabilities.registration_mode === "invitation" && !capabilities.email_lifecycle_enabled)) {
             throw new Error("Invalid account capabilities");
         }
         emailEnabled = capabilities.email_lifecycle_enabled;
+        registrationMode = capabilities.registration_mode;
         const response = await request("me");
         if (response.status === 200) {
             const account = await response.json();
@@ -160,7 +168,7 @@ async function initialise() {
 
 $("choose-login").addEventListener("click", () => { if (!busy && !$("signed-out").hidden && !emailPurpose) setMode(false); });
 $("choose-register").addEventListener("click", () => {
-    if (busy || $("signed-out").hidden || emailPurpose) return;
+    if (busy || $("signed-out").hidden || emailPurpose || registrationMode === "closed") return;
     if (emailEnabled) beginEmailFlow("register");
     else setMode(true);
 });
@@ -170,7 +178,7 @@ $("toggle-password").addEventListener("click", () => {
 
 $("account-form").addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (busy || $("signed-out").hidden || $("account-form").hidden || emailPurpose || (registering && emailEnabled)) return;
+    if (busy || $("signed-out").hidden || $("account-form").hidden || emailPurpose || (registering && (emailEnabled || registrationMode !== "owner"))) return;
     setPasswordVisibility(false);
     if (registering && $("password").value !== $("confirm-password").value) {
         status("Passwords do not match.", true);
@@ -224,6 +232,9 @@ function showEmailStage(complete) {
     $("email-request-form").hidden = complete;
     $("email-complete-form").hidden = !complete;
     const registration = emailPurpose === "register";
+    const invitation = registration && registrationMode === "invitation" && !complete;
+    $("invitation-field").hidden = !invitation;
+    $("invitation-code").required = invitation;
     $("page-title").textContent = complete
         ? (registration ? "Verify your email" : "Reset your password")
         : (registration ? "Create your account" : "Recover access");
@@ -233,13 +244,15 @@ function showEmailStage(complete) {
             ? "Verify your email before creating your private pilot account."
             : "Request a code to recover your verified private pilot account.");
     $("request-guidance").textContent = registration
-        ? "If this address is eligible, a verification code can be sent."
+        ? (registrationMode === "invitation"
+            ? "An invitation and matching email address are required to join the private pilot."
+            : "If this address is eligible, a verification code can be sent.")
         : "Email recovery is available only for eligible, verified ordinary accounts. Contact the pilot operator if you cannot recover access.";
     $("complete-code").textContent = registration ? "Verify and create account" : "Reset password";
 }
 
 function beginEmailFlow(purpose) {
-    if (!emailEnabled || busy || $("signed-out").hidden) return;
+    if (!emailEnabled || busy || $("signed-out").hidden || (purpose === "register" && registrationMode === "closed")) return;
     const initialEmail = $("email").value;
     closeEmailFlow();
     clearPasswords();
@@ -248,6 +261,7 @@ function beginEmailFlow(purpose) {
     $("mode-switch").hidden = true;
     $("account-form").hidden = true;
     $("forgot-password").hidden = true;
+    $("registration-closed").hidden = true;
     $("email-flow").hidden = false;
     showEmailStage(false);
     status("");
@@ -267,11 +281,20 @@ function emailFailure(response, completing) {
 }
 
 async function requestEmailCode(email) {
+    const payload = {email};
+    if (emailPurpose === "register" && registrationMode === "invitation") {
+        if (!/^[A-Za-z0-9_-]{43}$/.test($("invitation-code").value)) {
+            status("Enter the full invitation code.", true);
+            $("invitation-code").focus();
+            return;
+        }
+        payload.invitation = $("invitation-code").value;
+    }
     clearProofSecrets();
     setBusy(true);
     status("Requesting code…");
     try {
-        const response = await request("email/" + emailPurpose + "/request", {email});
+        const response = await request("email/" + emailPurpose + "/request", payload);
         if (response.status === 202) {
             requestedEmail = email;
             showEmailStage(true);
@@ -282,6 +305,7 @@ async function requestEmailCode(email) {
     } catch {
         status("Connection failed. Try again.", true);
     } finally {
+        if (payload.invitation) payload.invitation = "";
         setBusy(false);
         ($("email-complete-form").hidden ? $("proof-email") : $("email-code")).focus();
     }
@@ -314,6 +338,13 @@ $("email-request-form").addEventListener("submit", async (event) => {
 });
 $("resend-code").addEventListener("click", async () => {
     if (busy || !emailEnabled || !emailPurpose || $("email-complete-form").hidden || !requestedEmail) return;
+    if (emailPurpose === "register" && registrationMode === "invitation") {
+        $("proof-email").value = requestedEmail;
+        showEmailStage(false);
+        status("Enter your invitation again to request another code.");
+        $("invitation-code").focus();
+        return;
+    }
     await requestEmailCode(requestedEmail);
 });
 $("email-complete-form").addEventListener("submit", async (event) => {

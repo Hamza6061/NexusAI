@@ -53,6 +53,8 @@ class Settings(BaseSettings):
     private_accounts_enabled: bool = False
     # Requires explicit sender injection; no live email transport is configured.
     account_email_enabled: bool = False
+    # "owner" preserves the existing owner-gated pilot; no mode is public.
+    registration_mode: Literal["owner", "closed", "invitation"] = "owner"
     tenant_workspaces_enabled: bool = False
     # Optional durable account usage controls (private tenant mode only).
     usage_limits_enabled: bool = False
@@ -142,6 +144,18 @@ class Settings(BaseSettings):
         ):
             raise ValueError(
                 "Account email requires the protected private tenant mode."
+            )
+        if self.registration_mode != "owner" and not (
+            self.environment == "production" and self.private_accounts_enabled
+        ):
+            raise ValueError(
+                "Registration controls require production private accounts."
+            )
+        if self.registration_mode == "invitation" and not (
+            self.account_email_enabled and self.administration_enabled
+        ):
+            raise ValueError(
+                "Invitations require account email and private administration."
             )
         if self.administration_enabled and not self.usage_limits_enabled:
             raise ValueError(

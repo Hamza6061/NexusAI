@@ -22,14 +22,17 @@ test and must not be used as a transport in an exposed deployment.
 ## Browser experience
 
 `GET /api/v1/accounts/capabilities` is owner-protected, requires no account
-session, returns only `{"email_lifecycle_enabled": boolean}` and is not
-cached. The account page requires a valid capability response and an
+session, returns the `email_lifecycle_enabled` boolean and
+`registration_mode` string, and is not cached. The account page requires a valid capability response and an
 authenticated account or confirmed signed-out session before displaying forms.
-When email is disabled, existing private account creation and sign-in continue
-unchanged. An unavailable or malformed capability response never selects the
+In the default owner registration mode, existing private account creation and
+sign-in continue unchanged when email is disabled. See
+[registration controls](registration-controls.md) for closed and invitation
+modes. An unavailable or malformed capability response never selects the
 legacy route as a fallback.
 
-When enabled, the Create account action requests a verification code first.
+When enabled and enrollment is permitted, the Create account action requests
+a verification code first.
 The Forgot password action requests a recovery code for eligible, verified
 ordinary accounts. Both use the same neutral message after a 202 response;
 receipt is not confirmed. Users paste the full code and choose a password

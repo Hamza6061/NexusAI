@@ -96,7 +96,10 @@ class AccountEmailAPITests(unittest.TestCase):
                 client.auth = AUTH
                 response = client.get(PREFIX + "/capabilities")
                 self.assertEqual(response.status_code, 200)
-                self.assertEqual(response.json(), {"email_lifecycle_enabled": enabled})
+                self.assertEqual(
+                    response.json(),
+                    {"email_lifecycle_enabled": enabled, "registration_mode": "owner"},
+                )
                 self.assertEqual(response.headers["cache-control"], "no-store")
                 self.assertEqual(
                     client.get(

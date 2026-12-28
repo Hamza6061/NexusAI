@@ -35,6 +35,19 @@ class AccountEmail(BaseModel):
         return value.lower()
 
 
+class AccountRegistrationEmail(AccountEmail):
+    invitation: SecretStr | None = None
+
+    @field_validator("invitation")
+    @classmethod
+    def check_invitation(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and not re.fullmatch(
+            r"[A-Za-z0-9_-]{43}", value.get_secret_value()
+        ):
+            raise ValueError("Invalid invitation code.")
+        return value
+
+
 class AccountPassword(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 

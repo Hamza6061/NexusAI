@@ -19,6 +19,7 @@ from nexusai.api.schemas.accounts import (
     AccountCredentials,
     AccountEmail,
     AccountEmailCompletion,
+    AccountRegistrationEmail,
     AccountResponse,
 )
 from nexusai.application.services.passwords import (
@@ -91,14 +92,15 @@ def account_script() -> FileResponse:
 
 
 @router.get("/api/v1/accounts/capabilities")
-def account_capabilities(request: Request) -> dict[str, bool]:
+def account_capabilities(request: Request) -> dict[str, bool | str]:
     """Report the active private account flow without accessing account data."""
     settings = cast(Settings, request.app.state.settings)
     return {
         "email_lifecycle_enabled": (
             settings.account_email_enabled
             and request.app.state.account_email_sender is not None
-        )
+        ),
+        "registration_mode": settings.registration_mode,
     }
 
 
@@ -107,7 +109,9 @@ def register(
     payload: AccountCredentials, request: Request, store: Store
 ) -> AccountResponse:
     settings = cast(Settings, request.app.state.settings)
-    if settings.account_email_enabled:
+    if settings.registration_mode == "closed":
+        raise HTTPException(status_code=403)
+    if settings.registration_mode == "invitation" or settings.account_email_enabled:
         # Do not permit the old registration route to bypass mailbox proof.
         raise HTTPException(status_code=409)
     digest = hash_password(payload.password.get_secret_value())
@@ -184,8 +188,17 @@ def _request_email_code(
     store: SQLiteAccountStore,
     tasks: BackgroundTasks,
     purpose: EmailPurpose,
+    *,
+    invitation: str | None = None,
+    invite_required: bool = False,
 ) -> Response:
-    code = store.issue_email_code(payload.email, purpose, int(time()))
+    code = store.issue_email_code(
+        payload.email,
+        purpose,
+        int(time()),
+        invitation=invitation,
+        invite_required=invite_required,
+    )
     if code is not None:
         # Delivery happens after the generic HTTP response; no mailbox or code
         # is returned to the requester, even when the delivery adapter fails.
@@ -197,18 +210,46 @@ def _request_email_code(
     "/api/v1/accounts/email/register/request", status_code=202, response_class=Response
 )
 def request_registration_code(
-    payload: AccountEmail, sender: EmailSender, store: Store, tasks: BackgroundTasks
+    payload: AccountRegistrationEmail,
+    request: Request,
+    sender: EmailSender,
+    store: Store,
+    tasks: BackgroundTasks,
 ) -> Response:
-    return _request_email_code(payload, sender, store, tasks, "register")
+    settings = cast(Settings, request.app.state.settings)
+    if settings.registration_mode == "closed":
+        raise HTTPException(status_code=403)
+    return _request_email_code(
+        payload,
+        sender,
+        store,
+        tasks,
+        "register",
+        invitation=(
+            payload.invitation.get_secret_value()
+            if payload.invitation is not None
+            else None
+        ),
+        invite_required=settings.registration_mode == "invitation",
+    )
 
 
 @router.post("/api/v1/accounts/email/register/complete", status_code=201)
 def complete_registration(
-    payload: AccountEmailCompletion, _sender: EmailSender, store: Store
+    payload: AccountEmailCompletion,
+    request: Request,
+    _sender: EmailSender,
+    store: Store,
 ) -> AccountResponse:
+    settings = cast(Settings, request.app.state.settings)
+    if settings.registration_mode == "closed":
+        raise HTTPException(status_code=403)
     digest = hash_password(payload.password.get_secret_value())
     account = store.register_verified(
-        payload.code.get_secret_value(), digest, int(time())
+        payload.code.get_secret_value(),
+        digest,
+        int(time()),
+        invite_required=settings.registration_mode == "invitation",
     )
     if account is None:
         raise HTTPException(status_code=400)

@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 
 from nexusai.api.routes.accounts import Store
 from nexusai.api.routes.workspace import WEB_DIRECTORY, WORKSPACE_HEADERS
+from nexusai.api.schemas.accounts import AccountEmail
 from nexusai.api.tenant_workspace import workspace_context
 from nexusai.core.account_policy import AccountQuotas
 from nexusai.core.config import Settings
@@ -18,6 +19,7 @@ from nexusai.infrastructure.repositories.account_store import (
     Account,
     AccountMissing,
     AdministrationConflict,
+    Invitation,
 )
 from nexusai.infrastructure.repositories.usage_store import SQLiteUsageLedger
 
@@ -174,3 +176,54 @@ def audit_log(
 ) -> dict[str, object]:
     events = store.audit(before=before)
     return {"events": events}
+
+
+def _public_invitation(invitation: Invitation) -> dict[str, object]:
+    return {
+        "id": invitation.id,
+        "email": invitation.email,
+        "created_at": invitation.created_at,
+        "expires_at": invitation.expires_at,
+    }
+
+
+@router.get("/api/v1/admin/invitations")
+def invitations(
+    request: Request, store: Store, administrator: Admin
+) -> dict[str, object]:
+    try:
+        active = store.list_invitations(administrator.id, int(time()))
+    except (AccountMissing, AdministrationConflict):
+        raise HTTPException(status_code=403) from None
+    return {
+        "registration_mode": _settings(request).registration_mode,
+        "invitations": [_public_invitation(invitation) for invitation in active],
+    }
+
+
+@router.post("/api/v1/admin/invitations", status_code=201)
+def issue_invitation(
+    payload: AccountEmail, request: Request, store: Store, administrator: Admin
+) -> dict[str, object]:
+    if _settings(request).registration_mode != "invitation":
+        raise HTTPException(status_code=409)
+    try:
+        invitation, token = store.issue_invitation(
+            administrator.id, payload.email, int(time())
+        )
+    except (AccountMissing, AdministrationConflict):
+        raise HTTPException(status_code=409) from None
+    # Only the creating, authenticated administrator receives the raw secret.
+    # The private deployment middleware applies Cache-Control: no-store.
+    return {"invitation": _public_invitation(invitation), "code": token}
+
+
+@router.post("/api/v1/admin/invitations/{identifier}/revoke", status_code=204)
+def revoke_invitation(identifier: UUID, store: Store, administrator: Admin) -> Response:
+    try:
+        store.revoke_invitation(administrator.id, identifier.hex, int(time()))
+    except AccountMissing:
+        raise HTTPException(status_code=404) from None
+    except AdministrationConflict:
+        raise HTTPException(status_code=403) from None
+    return Response(status_code=204)
