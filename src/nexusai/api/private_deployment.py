@@ -137,7 +137,7 @@ class PrivateDeploymentMiddleware:
                 response_headers["Cache-Control"] = "no-store"
                 response_headers["X-Content-Type-Options"] = "nosniff"
                 response_headers["X-Frame-Options"] = "DENY"
-                response_headers["Referrer-Policy"] = "no-referrer"
+                response_headers["Referrer-Policy"] = "same-origin"
                 if scope["scheme"] == "https":
                     response_headers["Strict-Transport-Security"] = "max-age=31536000"
             await send(message)

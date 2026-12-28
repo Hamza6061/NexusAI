@@ -155,3 +155,36 @@ def test_private_research_access(tmp_path):
             "/api/v1/research-library", auth=AUTH, headers={"Origin": ORIGIN}
         )
         assert response.status_code == 403
+
+
+def test_browser_account_origin_policy(tmp_path):
+    with pilot(tmp_path, private_accounts_enabled=True) as client:
+        page = client.get("/accounts", auth=AUTH)
+        assert page.status_code == 200
+        assert page.headers["referrer-policy"] == "same-origin"
+
+        for headers in (
+            {},
+            {"Origin": "null"},
+            {"Origin": "https://elsewhere.example"},
+            {"Origin": ORIGIN, "Sec-Fetch-Site": "cross-site"},
+            {"Origin": ORIGIN, "Sec-Fetch-Site": "same-site"},
+        ):
+            response = client.post(
+                "/api/v1/accounts/login",
+                auth=AUTH,
+                headers=headers,
+                json={},
+            )
+            assert response.status_code == 403
+
+        response = client.post(
+            "/api/v1/accounts/login",
+            auth=AUTH,
+            headers={
+                "Origin": ORIGIN,
+                "Sec-Fetch-Site": "same-origin",
+            },
+            json={},
+        )
+        assert response.status_code == 422
