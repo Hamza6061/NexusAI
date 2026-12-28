@@ -68,3 +68,10 @@ The private Nexumetria workspace offers distinct Assistant, Knowledge library
 and Account usage views, searchable conversations and document-scoped chat
 navigation. See the [workspace experience](docs/architecture/workspace-experience.md)
 for the interaction and privacy boundaries.
+
+## Administration experience
+
+The private Nexumetria administrator interface separates deployment overview,
+account management, invitations, operational metrics and audit history into
+dedicated views. See the [administration experience](docs/architecture/administration-experience.md)
+for data sources, session boundaries and validation.

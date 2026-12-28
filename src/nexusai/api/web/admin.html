@@ -12,134 +12,196 @@
 <body>
 <header class="topbar">
     <a class="brand" href="/"><span class="mark">N</span><span>Nexumetria</span></a>
-    <nav><a href="/">Workspace</a><a href="/accounts">Account</a></nav>
+    <nav aria-label="Account navigation"><a href="/">Workspace</a><a href="/accounts">Account</a></nav>
 </header>
 <main>
-    <div class="heading">
-        <div><h1>Administration</h1><p>Private account management and deployment usage.</p></div>
-        <button id="refresh" type="button" disabled>Refresh</button>
+    <div class="heading page-heading">
+        <div><h1>Administration</h1><p>Manage private accounts, enrollment and deployment operations.</p></div>
+        <button id="refresh" type="button" disabled>Refresh dashboard</button>
     </div>
     <p id="status" role="status" aria-live="polite">Verifying administrator session…</p>
-    <div id="dashboard" hidden>
-        <section class="metrics" aria-label="Deployment overview">
-            <div><span>Active accounts</span><strong id="active-count">—</strong></div>
-            <div><span>Suspended / deleting</span><strong id="suspended-count">—</strong></div>
-            <div><span>Cloud attempts this month</span><strong id="cloud-count">—</strong></div>
-            <div><span>Estimated monthly spend</span><strong id="global-cost">—</strong></div>
-        </section>
-        <p class="subtle" id="usage-note"></p>
-        <section class="panel" aria-labelledby="performance-heading">
-            <div class="heading">
-                <h2 id="performance-heading">Operational metrics</h2>
-                <span id="performance-uptime" class="subtle"></span>
-            </div>
-            <p id="performance-status" class="subtle" role="status">Loading metrics…</p>
-            <div id="performance-data" hidden>
-                <section class="metrics performance-summary" aria-label="HTTP and chat totals">
-                    <div><span>Observed HTTP requests</span><strong id="performance-count">—</strong></div>
-                    <div><span>HTTP 2xx responses</span><strong id="performance-success">—</strong></div>
-                    <div><span>HTTP 4xx / 5xx / incomplete</span><strong id="performance-errors">—</strong></div>
-                    <div><span>Rate limited (429)</span><strong id="performance-limited">—</strong></div>
+    <div id="dashboard" class="admin-shell" hidden>
+        <aside class="admin-sidebar">
+            <nav aria-label="Administration sections">
+                <button id="nav-overview" type="button" aria-current="page" aria-controls="view-overview"><span>Overview</span></button>
+                <button id="nav-accounts" type="button" aria-controls="view-accounts"><span>Accounts</span></button>
+                <button id="nav-invitations" type="button" aria-controls="view-invitations"><span>Invitations</span></button>
+                <button id="nav-operations" type="button" aria-controls="view-operations"><span>Operations</span></button>
+                <button id="nav-audit" type="button" aria-controls="view-audit"><span>Audit log</span></button>
+            </nav>
+        </aside>
+        <div class="admin-content">
+            <section id="view-overview" class="admin-view" aria-labelledby="heading-overview">
+                <div class="view-heading">
+                    <h2 id="heading-overview" tabindex="-1">Deployment overview</h2>
+                    <p>Account activity, recorded cloud usage and current pilot status.</p>
+                </div>
+                <section class="metrics" aria-label="Deployment overview">
+                    <div><span>Active accounts</span><strong id="active-count">—</strong></div>
+                    <div><span>Suspended / deleting</span><strong id="suspended-count">—</strong></div>
+                    <div><span>Cloud attempts this month</span><strong id="cloud-count">—</strong></div>
+                    <div><span>Estimated monthly spend</span><strong id="global-cost">—</strong><progress id="budget-progress" max="100" value="0" aria-label="Estimated budget used" hidden></progress><p id="budget-note" class="subtle"></p></div>
                 </section>
-                <div class="table-scroll">
-                    <table aria-label="Request latency by operation">
-                        <thead><tr><th>Operation</th><th>Requests</th><th>4xx</th><th>5xx</th><th>Incomplete</th><th>Mean</th><th>p95 bound</th><th>Max</th></tr></thead>
-                        <tbody id="performance-routes"></tbody>
-                    </table>
+                <p class="subtle" id="usage-note"></p>
+                <div class="overview-grid">
+                    <section class="panel summary-panel" aria-labelledby="enrollment-summary">
+                        <h3 id="enrollment-summary">Pilot enrollment</h3>
+                        <strong id="summary-mode">Unavailable</strong>
+                        <p id="summary-invitations">Outstanding invitations unavailable.</p>
+                        <p class="subtle">Owner access remains required.</p>
+                    </section>
+                    <section class="panel summary-panel" aria-labelledby="runtime-summary">
+                        <h3 id="runtime-summary">Runtime activity</h3>
+                        <strong id="summary-requests">—</strong>
+                        <p id="summary-runtime">Operational metrics unavailable.</p>
+                        <p class="subtle">Counters since the current application process started.</p>
+                    </section>
                 </div>
-                <p id="performance-chat" class="subtle"></p>
-                <div class="performance-grid">
-                    <div>
-                        <h3>Returned agent results</h3>
-                        <div class="table-scroll"><table>
-                            <thead><tr><th>Mode</th><th>Results</th><th>Model calls</th><th>Tool attempts</th></tr></thead>
-                            <tbody id="performance-agents"></tbody>
-                        </table></div>
-                    </div>
-                    <div>
-                        <h3>Tool execution traces</h3>
-                        <div class="table-scroll"><table>
-                            <thead><tr><th>Tool</th><th>Completed</th><th>Rejected</th></tr></thead>
-                            <tbody id="performance-tools"></tbody>
-                        </table></div>
-                    </div>
+            </section>
+            <section id="view-accounts" class="admin-view" aria-labelledby="heading-accounts" hidden>
+                <div class="view-heading">
+                    <h2 id="heading-accounts" tabindex="-1">Accounts</h2>
+                    <p>Find an account, review its usage and manage its access and allowances.</p>
                 </div>
-                <details>
-                    <summary>Routing selections and chat results</summary>
-                    <div class="performance-grid">
-                        <dl id="performance-routing" class="detail-metrics"></dl>
-                        <div class="table-scroll"><table>
-                            <thead><tr><th>Mode</th><th>Answered</th><th>Not answered</th></tr></thead>
-                            <tbody id="performance-chat-modes"></tbody>
-                        </table></div>
+                <section class="panel">
+                    <div class="account-filters">
+                        <label>Search by email or account ID<input id="account-search" type="search" autocomplete="off" placeholder="Search accounts"></label>
+                        <label>Role<select id="account-role"><option value="">All roles</option><option value="user">User</option><option value="admin">Administrator</option></select></label>
+                        <label>Status<select id="account-state"><option value="">All statuses</option><option value="active">Active</option><option value="suspended">Suspended</option><option value="deleting">Deleting</option></select></label>
                     </div>
-                </details>
-                <p class="subtle">Process-local counters reset on app restart. HTTP latency covers completion of the response, including streaming. Agent totals count returned traces only; failed or interrupted calls can still incur provider usage. Monthly spend above uses the persistent usage ledger.</p>
-            </div>
-        </section>
-        <section class="panel" aria-labelledby="invitation-heading">
-            <h2 id="invitation-heading">Registration and invitations</h2>
-            <p id="invitation-status" role="status" aria-live="polite">Loading registration controls…</p>
-            <div id="invitation-data" hidden>
-                <p id="registration-mode" class="subtle"></p>
-                <form id="invitation-form" method="post" action="/admin" hidden>
-                    <label for="invitation-email">Invite an email address</label>
-                    <div class="invitation-controls">
-                        <input id="invitation-email" type="email" required maxlength="254" autocomplete="off" placeholder="name@example.com">
-                        <button class="primary" type="submit">Issue invitation</button>
+                    <p id="account-results" class="subtle" role="status"></p>
+                    <p id="account-empty" class="subtle" hidden>No matching accounts.</p>
+                    <div class="table-scroll">
+                        <table aria-label="Account catalogue"><thead><tr><th>Email</th><th>Role</th><th>Status</th><th>Created</th><th></th></tr></thead>
+                        <tbody id="accounts"></tbody></table>
                     </div>
-                    <p class="subtle">The invitation is single-use and expires after seven days. Share it privately with the intended recipient. No email is sent by issuing an invitation.</p>
-                </form>
-                <div id="invitation-secret" class="invitation-secret" hidden>
-                    <label for="issued-code">New invitation code (shown once)</label>
-                    <div class="invitation-controls">
-                        <input id="issued-code" type="text" readonly autocomplete="off" spellcheck="false">
-                        <button id="clear-invitation" type="button">Clear code</button>
+                </section>
+                <section class="panel" id="account-detail" hidden>
+                    <div class="heading"><div><h2 id="selected-email" tabindex="-1"></h2><p id="selected-id" class="identifier"></p></div><span id="selected-status"></span><button id="close-account" type="button">Close details</button></div>
+                    <dl id="account-usage" class="detail-metrics"></dl>
+                    <div id="actions" hidden>
+                        <div class="buttons">
+                            <button id="activate" type="button">Activate</button>
+                            <button id="suspend" type="button" class="danger">Suspend</button>
+                            <button id="revoke" type="button">Revoke sessions</button>
+                        </div>
+                        <h3>Account allowances</h3>
+                        <p class="subtle">Leave a field blank to use the deployment default. Overrides can reduce, not raise, these limits.</p>
+                        <form id="quota-form">
+                            <div id="quota-fields" class="quota-grid"></div>
+                            <button class="primary" type="submit">Save allowances</button>
+                        </form>
+                        <p class="subtle">To delete an account, suspend it, stop the deployment and use the local maintenance command. Administrator roles are also managed locally.</p>
                     </div>
-                    <p class="subtle">Copy the code manually before switching tabs or leaving this page. It will not be recoverable; revoke and reissue if lost.</p>
+                </section>
+            </section>
+            <section id="view-invitations" class="admin-view" aria-labelledby="heading-invitations" hidden>
+                <div class="view-heading">
+                    <h2 id="heading-invitations" tabindex="-1">Invitations</h2>
+                    <p>Review the enrollment policy and manage outstanding invitations.</p>
                 </div>
-                <p id="invitation-empty" class="subtle" hidden>No outstanding invitations.</p>
-                <div class="table-scroll">
-                    <table aria-label="Outstanding invitations">
-                        <thead><tr><th>Email</th><th>Issued</th><th>Expires</th><th></th></tr></thead>
-                        <tbody id="invitations"></tbody>
-                    </table>
+                <section class="panel" aria-labelledby="invitation-heading">
+                    <h2 id="invitation-heading">Registration policy</h2>
+                    <p id="invitation-status" role="status" aria-live="polite">Loading registration controls…</p>
+                    <div id="invitation-data" hidden>
+                        <p id="registration-mode" class="policy"></p>
+                        <p class="subtle">Registration policy is configured in the private deployment. Changing modes requires a validated configuration and restart.</p>
+                        <form id="invitation-form" method="post" action="/admin" hidden>
+                            <label for="invitation-email">Invite an email address</label>
+                            <div class="invitation-controls">
+                                <input id="invitation-email" type="email" required maxlength="254" autocomplete="off" placeholder="name@example.com">
+                                <button class="primary" type="submit">Issue invitation</button>
+                            </div>
+                            <p class="subtle">The invitation is single-use and expires after seven days. Share it privately with the intended recipient. No email is sent by issuing an invitation.</p>
+                        </form>
+                        <div id="invitation-secret" class="invitation-secret" hidden>
+                            <label for="issued-code">New invitation code (shown once)</label>
+                            <div class="invitation-controls">
+                                <input id="issued-code" type="text" readonly autocomplete="off" spellcheck="false">
+                                <button id="clear-invitation" type="button">Clear code</button>
+                            </div>
+                            <p class="subtle">Copy the code manually before switching views, switching tabs or leaving this page. It will not be recoverable; revoke and reissue if lost.</p>
+                        </div>
+                        <p id="invitation-empty" class="subtle" hidden>No outstanding invitations.</p>
+                        <div class="table-scroll">
+                            <table aria-label="Outstanding invitations">
+                                <thead><tr><th>Email</th><th>Issued</th><th>Expires</th><th></th></tr></thead>
+                                <tbody id="invitations"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+            </section>
+            <section id="view-operations" class="admin-view" aria-labelledby="heading-operations" hidden>
+                <div class="view-heading">
+                    <h2 id="heading-operations" tabindex="-1">Operations</h2>
+                    <p>Review process-local request latency, agent results and tool traces.</p>
                 </div>
-            </div>
-        </section>
-        <section class="panel">
-            <h2>Accounts</h2>
-            <div class="table-scroll">
-                <table><thead><tr><th>Email</th><th>Role</th><th>Status</th><th>Created</th><th></th></tr></thead>
-                <tbody id="accounts"></tbody></table>
-            </div>
-        </section>
-        <section class="panel" id="account-detail" hidden>
-            <div class="heading"><div><h2 id="selected-email"></h2><p id="selected-id" class="identifier"></p></div><span id="selected-status"></span></div>
-            <dl id="account-usage" class="detail-metrics"></dl>
-            <div id="actions" hidden>
-                <div class="buttons">
-                    <button id="activate" type="button">Activate</button>
-                    <button id="suspend" type="button" class="danger">Suspend</button>
-                    <button id="revoke" type="button">Revoke sessions</button>
+                <section class="panel" aria-labelledby="performance-heading">
+                    <div class="heading">
+                        <h2 id="performance-heading">Operational metrics</h2>
+                        <span id="performance-uptime" class="subtle"></span>
+                    </div>
+                    <p id="performance-status" class="subtle" role="status">Loading metrics…</p>
+                    <div id="performance-data" hidden>
+                        <section class="metrics performance-summary" aria-label="HTTP and chat totals">
+                            <div><span>Observed HTTP requests</span><strong id="performance-count">—</strong></div>
+                            <div><span>HTTP 2xx responses</span><strong id="performance-success">—</strong></div>
+                            <div><span>HTTP 4xx / 5xx / incomplete</span><strong id="performance-errors">—</strong></div>
+                            <div><span>Rate limited (429)</span><strong id="performance-limited">—</strong></div>
+                        </section>
+                        <div class="table-scroll">
+                            <table aria-label="Request latency by operation">
+                                <thead><tr><th>Operation</th><th>Requests</th><th>4xx</th><th>5xx</th><th>Incomplete</th><th>Mean</th><th>p95 bound</th><th>Max</th></tr></thead>
+                                <tbody id="performance-routes"></tbody>
+                            </table>
+                        </div>
+                        <p id="performance-chat" class="subtle"></p>
+                        <div class="performance-grid">
+                            <div>
+                                <h3>Returned agent results</h3>
+                                <div class="table-scroll"><table>
+                                    <thead><tr><th>Mode</th><th>Results</th><th>Model calls</th><th>Tool attempts</th></tr></thead>
+                                    <tbody id="performance-agents"></tbody>
+                                </table></div>
+                            </div>
+                            <div>
+                                <h3>Tool execution traces</h3>
+                                <div class="table-scroll"><table>
+                                    <thead><tr><th>Tool</th><th>Completed</th><th>Rejected</th></tr></thead>
+                                    <tbody id="performance-tools"></tbody>
+                                </table></div>
+                            </div>
+                        </div>
+                        <details>
+                            <summary>Routing selections and chat results</summary>
+                            <div class="performance-grid">
+                                <dl id="performance-routing" class="detail-metrics"></dl>
+                                <div class="table-scroll"><table>
+                                    <thead><tr><th>Mode</th><th>Answered</th><th>Not answered</th></tr></thead>
+                                    <tbody id="performance-chat-modes"></tbody>
+                                </table></div>
+                            </div>
+                        </details>
+                        <p class="subtle">Process-local counters reset on app restart. HTTP latency covers completion of the response, including streaming. Agent totals count returned traces only; failed or interrupted calls can still incur provider usage. The Overview uses the persistent usage ledger for monthly spend.</p>
+                    </div>
+                </section>
+            </section>
+            <section id="view-audit" class="admin-view" aria-labelledby="heading-audit" hidden>
+                <div class="view-heading">
+                    <h2 id="heading-audit" tabindex="-1">Audit log</h2>
+                    <p>Review recorded administrative actions in reverse chronological order.</p>
                 </div>
-                <h3>Account allowances</h3>
-                <p class="subtle">Leave a field blank to use the deployment default. Overrides can reduce, not raise, these limits.</p>
-                <form id="quota-form">
-                    <div id="quota-fields" class="quota-grid"></div>
-                    <button class="primary" type="submit">Save allowances</button>
-                </form>
-                <p class="subtle">To delete an account, suspend it, stop the deployment and use the local maintenance command. Administrator roles are also managed locally.</p>
-            </div>
-        </section>
-        <section class="panel">
-            <h2>Audit log</h2>
-            <p class="subtle">Recent administrative actions. Identifiers are retained without credentials or content.</p>
-            <div class="table-scroll">
-                <table><thead><tr><th>Time</th><th>Action</th><th>Actor</th><th>Target</th><th>Details</th></tr></thead><tbody id="audit"></tbody></table>
-            </div>
-            <button id="older" type="button" hidden>Load older events</button>
-        </section>
+                <section class="panel">
+                    <p class="subtle">Identifiers are retained without credentials or conversation content.</p>
+                    <div class="table-scroll">
+                        <table aria-label="Administrative audit events"><thead><tr><th>Time</th><th>Action</th><th>Actor</th><th>Target</th><th>Details</th></tr></thead><tbody id="audit"></tbody></table>
+                    </div>
+                    <p id="audit-results" class="subtle" role="status"></p>
+                    <button id="older" type="button" hidden>Load older events</button>
+                </section>
+            </section>
+        </div>
     </div>
 </main>
 </body>

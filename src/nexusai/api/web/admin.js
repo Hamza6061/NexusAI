@@ -13,26 +13,48 @@ const labels = {
     usage_account_budget_microusd: "Monthly estimated budget (microUSD)"
 };
 let defaults = {};
+let accountRecords = [];
+let activeView = "overview";
 let selected = null;
 let busy = false;
 let auditBefore = null;
 let registrationMode = null;
 let invitationEpoch = 0;
 const workspace = NexusWorkspace.createClient({onInvalid() {
-    selected = null;
-    defaults = {};
-    $("accounts").replaceChildren();
-    $("audit").replaceChildren();
-    $("account-usage").replaceChildren();
-    clearMetrics();
-    clearInvitations();
-    $("quota-fields").replaceChildren();
-    $("selected-email").textContent = "";
-    $("selected-id").textContent = "";
-    $("dashboard").hidden = true;
+    clearDashboard();
+    $("account-search").value = "";
+    $("account-role").value = "";
+    $("account-state").value = "";
+    for (const control of document.querySelectorAll("button,input,select")) control.disabled = true;
     $("refresh").disabled = true;
     notice("Administrator session closed. Sign in again and reload.", true);
 }});
+
+const views = ["overview", "accounts", "invitations", "operations", "audit"];
+
+function showView(view, focus = true) {
+    if (workspace.closed || $("dashboard").hidden || !views.includes(view)) return;
+    if (activeView === "invitations" && view !== activeView) {
+        const hadCode = !$("invitation-secret").hidden;
+        clearInvitationCode();
+        $("invitation-email").value = "";
+        if (hadCode) invitationNotice("Code cleared. Revoke and reissue if a replacement is needed.");
+    }
+    activeView = view;
+    for (const name of views) {
+        const current = name === view;
+        $("view-" + name).hidden = !current;
+        if (current) $("nav-" + name).setAttribute("aria-current", "page");
+        else $("nav-" + name).removeAttribute("aria-current");
+    }
+    if (focus) $("heading-" + view).focus();
+}
+
+for (const view of views) {
+    $("nav-" + view).addEventListener("click", () => {
+        if (!busy && !$("dashboard").hidden) showView(view);
+    });
+}
 
 function node(tag, value, className) {
     const element = document.createElement(tag);
@@ -82,7 +104,7 @@ async function request(path, payload, expectedStatus) {
 }
 function setBusy(value) {
     busy = value;
-    for (const control of document.querySelectorAll("button,input")) {
+    for (const control of document.querySelectorAll("button,input,select")) {
         control.disabled = value || workspace.closed;
     }
 }
@@ -97,39 +119,140 @@ async function operation(fn) {
         setBusy(false);
     }
 }
-function renderOverview(value) {
-    defaults = value.quota_defaults;
-    const accounts = value.accounts;
-    if (selected && !accounts.some(account => account.id === selected.id)) {
-        selected = null;
-        $("account-detail").hidden = true;
-        $("account-usage").replaceChildren();
-        $("quota-fields").replaceChildren();
-        $("selected-email").textContent = "";
-        $("selected-id").textContent = "";
+function clearAccountDetail() {
+    selected = null;
+    $("account-detail").hidden = true;
+    $("actions").hidden = true;
+    $("account-usage").replaceChildren();
+    $("quota-fields").replaceChildren();
+    for (const id of ["selected-email", "selected-id", "selected-status"]) {
+        $(id).textContent = "";
     }
-    const usage = value.usage.monthly;
-    $("active-count").textContent = number(accounts.filter(a => a.status === "active").length);
-    $("suspended-count").textContent = number(accounts.filter(a => a.status !== "active").length);
-    $("cloud-count").textContent = number(usage.cloud_calls);
-    $("global-cost").textContent = dollars(usage.estimated_microusd) + " / " + dollars(value.usage.global_budget_microusd);
-    $("usage-note").textContent = "UTC month " + value.usage.month_utc + " · " +
-        number(usage.accounted_tokens) + " accounted tokens · " +
-        number(usage.uncertain_calls) + " unconfirmed calls. Estimates, not invoices or guaranteed billing caps.";
+}
+function clearOverview() {
+    clearAccountDetail();
+    defaults = {};
+    accountRecords = [];
+    $("accounts").replaceChildren();
+    $("account-results").textContent = "";
+    $("account-empty").hidden = true;
+    for (const id of ["active-count", "suspended-count", "cloud-count", "global-cost"]) {
+        $(id).textContent = "—";
+    }
+    $("usage-note").textContent = "";
+    $("budget-progress").value = 0;
+    $("budget-progress").hidden = true;
+    $("budget-note").textContent = "";
+}
+function clearDashboard() {
+    $("dashboard").hidden = true;
+    clearOverview();
+    clearMetrics();
+    clearInvitations();
+    auditBefore = null;
+    $("audit").replaceChildren();
+    $("audit-results").textContent = "";
+    $("older").hidden = true;
+}
+function validAccount(account) {
+    return account && typeof account.id === "string" && /^[a-f0-9]{32}$/.test(account.id)
+        && typeof account.email === "string" && account.email.length > 0 && account.email.length <= 254
+        && ["user", "admin"].includes(account.role)
+        && ["active", "suspended", "deleting"].includes(account.status)
+        && Number.isSafeInteger(account.created_at) && account.created_at >= 0
+        && account.created_at <= 8640000000000
+        && account.quotas && typeof account.quotas === "object" && !Array.isArray(account.quotas)
+        && Object.entries(account.quotas).every(([key, value]) =>
+            Object.hasOwn(labels, key) && Number.isSafeInteger(value) && value >= 1);
+}
+function renderAccountList() {
+    if (workspace.closed) return;
+    const query = $("account-search").value.trim().toLowerCase();
+    const role = $("account-role").value;
+    const status = $("account-state").value;
+    const accounts = accountRecords.filter(account =>
+        (!query || account.email.toLowerCase().includes(query) || account.id.includes(query))
+        && (!role || account.role === role) && (!status || account.status === status));
     const list = $("accounts");
     list.replaceChildren();
+    $("account-results").textContent = number(accounts.length) + " of " +
+        number(accountRecords.length) + " accounts";
+    $("account-empty").hidden = accounts.length !== 0;
     for (const account of accounts) {
-        if (!/^[a-f0-9]{32}$/.test(account.id)) throw new Error("Invalid account identifier.");
-        const tr = row([account.email, account.role, account.status, stamp(account.created_at)]);
+        const tr = row([account.email, account.role]);
+        const state = node("td");
+        const badge = node("span", account.status, "account-state");
+        badge.dataset.state = account.status;
+        state.append(badge);
+        tr.append(state, node("td", stamp(account.created_at)));
         const td = node("td");
         const button = node("button", "Manage");
         button.type = "button";
-        button.addEventListener("click", () => operation(() => selectAccount(account.id)));
+        button.disabled = busy || workspace.closed;
+        button.setAttribute("aria-label", "Manage " + account.email);
+        button.addEventListener("click", () => operation(() => selectAccount(account.id, true)));
         td.append(button);
         tr.append(td);
         list.append(tr);
     }
 }
+function renderOverview(value) {
+    if (!value || !Array.isArray(value.accounts) || value.accounts.length > 100
+        || !value.accounts.every(validAccount)
+        || new Set(value.accounts.map(account => account.id)).size !== value.accounts.length
+        || !value.quota_defaults || !Object.keys(labels).every(key =>
+            Number.isSafeInteger(value.quota_defaults[key]) && value.quota_defaults[key] >= 1)
+        || typeof value.usage?.month_utc !== "string"
+        || !/^\d{4}-\d{2}$/.test(value.usage.month_utc)
+        || !Number.isSafeInteger(value.usage.global_budget_microusd)
+        || value.usage.global_budget_microusd < 1) {
+        clearOverview();
+        throw new Error("Invalid deployment overview.");
+    }
+    const accounts = value.accounts;
+    const usage = value.usage.monthly;
+    const budget = value.usage.global_budget_microusd;
+    let summary;
+    try {
+        summary = {
+            active: number(accounts.filter(a => a.status === "active").length),
+            suspended: number(accounts.filter(a => a.status !== "active").length),
+            cloud: number(usage.cloud_calls),
+            cost: dollars(usage.estimated_microusd) + " / " + dollars(budget),
+            note: "UTC month " + value.usage.month_utc + " · " +
+                number(usage.accounted_tokens) + " accounted tokens · " +
+                number(usage.uncertain_calls) + " unconfirmed calls. Estimates, not invoices or guaranteed billing caps.",
+            percentage: usage.estimated_microusd / budget * 100
+        };
+    } catch {
+        clearOverview();
+        throw new Error("Invalid deployment usage.");
+    }
+    defaults = value.quota_defaults;
+    accountRecords = accounts;
+    if (selected && !accounts.some(account => account.id === selected.id)) clearAccountDetail();
+    $("active-count").textContent = summary.active;
+    $("suspended-count").textContent = summary.suspended;
+    $("cloud-count").textContent = summary.cloud;
+    $("global-cost").textContent = summary.cost;
+    $("usage-note").textContent = summary.note;
+    $("budget-progress").value = Math.min(100, summary.percentage);
+    $("budget-progress").hidden = false;
+    $("budget-note").textContent = summary.percentage.toLocaleString(undefined, {
+        maximumFractionDigits: 1
+    }) + "% of configured estimate";
+    renderAccountList();
+}
+
+$("account-search").addEventListener("input", renderAccountList);
+$("account-role").addEventListener("change", renderAccountList);
+$("account-state").addEventListener("change", renderAccountList);
+$("close-account").addEventListener("click", () => {
+    if (busy || workspace.closed) return;
+    clearAccountDetail();
+    $("heading-accounts").focus();
+});
+
 const operationLabels = {
     health: "Health", chat: "Chat", chat_stream: "Chat streaming",
     vision: "Image analysis", documents: "Documents", search: "Search",
@@ -152,6 +275,8 @@ function clearMetrics() {
     $("performance-data").hidden = true;
     $("performance-status").textContent = "";
     $("performance-uptime").textContent = "";
+    $("summary-requests").textContent = "—";
+    $("summary-runtime").textContent = "Operational metrics unavailable.";
     for (const id of ["performance-count", "performance-success", "performance-errors", "performance-limited"]) {
         $(id).textContent = "—";
     }
@@ -209,6 +334,9 @@ function renderMetrics(value) {
         $("performance-chat-modes").append(row([label, number(item.answered), number(item.not_answered)]));
     }
     $("performance-status").textContent = "Latency includes both successful and unsuccessful HTTP requests.";
+    $("summary-requests").textContent = number(totals.requests) + " HTTP requests";
+    $("summary-runtime").textContent = number(totals.errors) + " HTTP 4xx / 5xx / incomplete · " +
+        number(totals.limited) + " rate limited";
     $("performance-data").hidden = false;
 }
 async function loadMetrics() {
@@ -242,6 +370,8 @@ function clearInvitations() {
     $("invitation-data").hidden = true;
     $("invitation-form").hidden = true;
     $("registration-mode").textContent = "";
+    $("summary-mode").textContent = "Unavailable";
+    $("summary-invitations").textContent = "Outstanding invitations unavailable.";
     $("invitations").replaceChildren();
     $("invitation-empty").hidden = true;
     invitationNotice("");
@@ -264,6 +394,9 @@ function renderInvitations(value) {
     registrationMode = value.registration_mode;
     $("registration-mode").textContent = registrationLabels[registrationMode] +
         ". Private owner access remains required.";
+    $("summary-mode").textContent = registrationLabels[registrationMode];
+    const count = value.invitations.length;
+    $("summary-invitations").textContent = number(count) + " outstanding invitation" + (count === 1 ? "" : "s");
     $("invitation-form").hidden = registrationMode !== "invitation";
     $("invitation-empty").hidden = value.invitations.length !== 0;
     const list = $("invitations");
@@ -274,6 +407,8 @@ function renderInvitations(value) {
         const button = node("button", "Revoke");
         button.type = "button";
         button.className = "danger";
+        button.disabled = busy || workspace.closed;
+        button.setAttribute("aria-label", "Revoke invitation for " + item.email);
         button.addEventListener("click", () => {
             if (!busy && !workspace.closed && confirm("Revoke this invitation and any pending registration proof?")) {
                 void operation(() => revokeInvitation(item.id));
@@ -307,7 +442,8 @@ async function issueInvitation() {
         }
         $("invitation-email").value = "";
         await loadInvitations();
-        if (epoch === invitationEpoch && !workspace.closed && document.visibilityState === "visible") {
+        if (epoch === invitationEpoch && !workspace.closed && activeView === "invitations"
+            && document.visibilityState === "visible") {
             $("issued-code").value = value.code;
             $("invitation-secret").hidden = false;
             invitationNotice("Invitation issued. Copy the code before leaving this page.");
@@ -336,7 +472,7 @@ async function revokeInvitation(id) {
 }
 $("invitation-form").addEventListener("submit", event => {
     event.preventDefault();
-    if (!busy && !workspace.closed && registrationMode === "invitation") {
+    if (!busy && !workspace.closed && activeView === "invitations" && registrationMode === "invitation") {
         void operation(issueInvitation);
     }
 });
@@ -346,12 +482,11 @@ $("clear-invitation").addEventListener("click", () => {
     invitationNotice("Code cleared. Revoke and reissue if a replacement is needed.");
 });
 
-function renderAccount(value) {
-    const account = value.account;
-    selected = account;
-    $("selected-email").textContent = account.email;
-    $("selected-id").textContent = account.id;
-    $("selected-status").textContent = account.role + " · " + account.status;
+function renderAccount(value, expectedId) {
+    const account = value?.account;
+    if (!validAccount(account) || account.id !== expectedId || value?.usage?.enabled !== true) {
+        throw new Error("Invalid account detail.");
+    }
     const usage = value.usage;
     const values = [
         ["Requests today / month", number(usage.daily.requests) + " / " + number(usage.monthly.requests)],
@@ -385,62 +520,99 @@ function renderAccount(value) {
             fields.append(label);
         }
     }
+    selected = account;
+    $("selected-email").textContent = account.email;
+    $("selected-id").textContent = account.id;
+    $("selected-status").textContent = account.role + " · " + account.status;
     $("account-detail").hidden = false;
 }
-async function selectAccount(id) {
-    $("account-detail").hidden = true;
-    renderAccount(await request("/api/v1/admin/accounts/" + id));
-    notice("Account details loaded.");
+async function selectAccount(id, focus = false) {
+    clearAccountDetail();
+    try {
+        if (!accountRecords.some(account => account.id === id)) throw new Error("Account unavailable.");
+        renderAccount(await request("/api/v1/admin/accounts/" + id), id);
+        if (focus) $("selected-email").focus();
+        notice("Account details loaded.");
+    } catch (error) {
+        clearAccountDetail();
+        throw error;
+    }
 }
 async function loadAudit(older = false) {
-    const path = "/api/v1/admin/audit" + (older && auditBefore !== null ? "?before=" + auditBefore : "");
+    if (older && (auditBefore === null || $("older").hidden)) return;
+    const before = older ? auditBefore : null;
+    const path = "/api/v1/admin/audit" + (before !== null ? "?before=" + before : "");
     const value = await request(path);
+    if (!Array.isArray(value?.events) || value.events.length > 100 ||
+        !value.events.every((event, index, events) =>
+            event && Number.isSafeInteger(event.id) && event.id > 0 &&
+            (before === null || event.id < before) && (!index || event.id < events[index - 1].id) &&
+            Number.isSafeInteger(event.created_at) && event.created_at >= 0 &&
+            event.created_at <= 8640000000000 && typeof event.action === "string" &&
+            typeof event.actor_id === "string" && typeof event.target_id === "string" &&
+            event.detail && typeof event.detail === "object" && !Array.isArray(event.detail))) {
+        throw new Error("Invalid audit report.");
+    }
+    const rows = value.events.map(event => row([stamp(event.created_at), event.action,
+        event.actor_id, event.target_id, JSON.stringify(event.detail)]));
     const list = $("audit");
     if (!older) list.replaceChildren();
-    for (const event of value.events) {
-        list.append(row([stamp(event.created_at), event.action, event.actor_id, event.target_id, JSON.stringify(event.detail)]));
-    }
+    list.append(...rows);
     auditBefore = value.events.length ? value.events.at(-1).id : null;
     $("older").hidden = value.events.length < 100;
+    const count = list.children.length;
+    $("audit-results").textContent = count ? number(count) + " event" + (count === 1 ? "" : "s") + " loaded" : "No audit events recorded.";
 }
 async function refresh() {
     clearInvitations();
-    renderOverview(await request("/api/v1/admin/overview"));
-    await loadMetrics();
-    if (selected) await selectAccount(selected.id);
-    await loadAudit();
-    await loadInvitations();
-    $("dashboard").hidden = false;
-    notice("Administration connected.");
+    notice("Refreshing administration…");
+    try {
+        renderOverview(await request("/api/v1/admin/overview"));
+        await loadMetrics();
+        if (selected) await selectAccount(selected.id);
+        await loadAudit();
+        await loadInvitations();
+        if (workspace.closed) throw new Error("Session closed.");
+        $("dashboard").hidden = false;
+        showView(activeView, false);
+        const unavailable = $("performance-data").hidden || $("invitation-data").hidden;
+        notice(unavailable ? "Administration connected. Some reports are unavailable." :
+            "Administration connected.", unavailable);
+    } catch (error) {
+        clearDashboard();
+        throw error;
+    }
 }
 async function change(action, quotas) {
-    if (!selected || selected.role !== "user") return;
+    if (!selected || selected.role !== "user" || selected.status === "deleting" || workspace.closed) return;
     const id = selected.id;
     const payload = quotas === undefined ? {action} : {action, quotas};
     await request("/api/v1/admin/accounts/" + id + "/controls", payload);
     await refresh();
-    notice("Account updated.");
+    const unavailable = $("performance-data").hidden || $("invitation-data").hidden;
+    notice(unavailable ? "Account updated. Some reports are unavailable." : "Account updated.", unavailable);
 }
 
 $("refresh").addEventListener("click", () => operation(refresh));
 $("older").addEventListener("click", () => operation(() => loadAudit(true)));
 $("suspend").addEventListener("click", () => {
-    if (selected && confirm("Suspend this account and revoke its current sessions?")) {
+    if (!busy && !workspace.closed && selected && confirm("Suspend this account and revoke its current sessions?")) {
         operation(() => change("suspend"));
     }
 });
 $("activate").addEventListener("click", () => {
-    if (selected && confirm("Allow this suspended account to sign in again?")) {
+    if (!busy && !workspace.closed && selected && confirm("Allow this suspended account to sign in again?")) {
         operation(() => change("activate"));
     }
 });
 $("revoke").addEventListener("click", () => {
-    if (selected && confirm("Revoke all sessions for this account?")) {
+    if (!busy && !workspace.closed && selected && confirm("Revoke all sessions for this account?")) {
         operation(() => change("revoke_sessions"));
     }
 });
 $("quota-form").addEventListener("submit", event => {
     event.preventDefault();
+    if (busy || workspace.closed || !selected || $("actions").hidden) return;
     const quotas = {};
     for (const input of $("quota-fields").querySelectorAll("input")) {
         if (input.value !== "") {
